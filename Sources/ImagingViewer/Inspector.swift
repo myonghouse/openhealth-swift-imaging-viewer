@@ -85,6 +85,7 @@ struct Inspector: View {
             Text(tr("Mean", "평균")).tag("mean")
           }.pickerStyle(.segmented).labelsHidden()
           Stepper(tr("Radius", "반경") + "   ±\(m.display.slab)", value: $m.display.slab, in: 0...32)
+            .disabled(m.tool == .probe || m.tool.editing)
         }
       }
     }
@@ -125,10 +126,10 @@ struct Inspector: View {
       control(tr("Radius · px", "반경 · px"), $m.radius, 1...40)
     }
     HStack {
-      Button(tr("Undo", "실행 취소")) { m.change(mask: true) { $0.undo() } }.disabled(
-        m.store?.canUndo != true)
-      Button(tr("Redo", "다시 실행")) { m.change(mask: true) { $0.redo() } }.disabled(
-        m.store?.canRedo != true)
+      Button(tr("Undo", "실행 취소")) { m.change { $0.undo() } }.disabled(
+        !m.canUndo)
+      Button(tr("Redo", "다시 실행")) { m.change { $0.redo() } }.disabled(
+        !m.canRedo)
     }
     Text(
       tr("Annotations", "주석") + "   \(m.marks.count)   ·   " + tr("Strokes", "획")

@@ -112,11 +112,18 @@ struct Viewport: View {
       }
     }
     .task(id: request) {
+      guard !m.maskUnavailable else {
+        frame = nil
+        shown = nil
+        failed = !m.maskPending
+        return
+      }
       if shown == request && !failed { return }
       do {
         if p.projection { try await Task.sleep(for: .milliseconds(65)) }
         let next = try await study.render(
-          request.n, plane: p, index: request.index, display: request.display)
+          request.n, plane: p, index: request.index, display: request.display,
+          sliceMask: m.sliceMask(p, request.index))
         try Task.checkCancellation()
         frame = next
         shown = request
@@ -217,7 +224,7 @@ struct Viewport: View {
         if !pending.isEmpty { draw(pending, .angle, "") }
         if m.tool.editing { draw(path, AnnotationKind(rawValue: m.tool.rawValue), "") }
       }
-      if let a = roi.first, let b = roi.last {
+      if !m.playing, let a = roi.first, let b = roi.last {
         let x = map.view(a)
         let y = map.view(b)
         let r = max(3, hypot(y.x - x.x, y.y - x.y))
@@ -246,7 +253,7 @@ struct Viewport: View {
         guard
           map.rect.contains(e.startLocation) || m.tool == .pan || m.tool == .window || p.projection
         else { return }
-        if m.tool.editing && (shown?.index != index || m.playing) { return }
+        if (m.tool.editing || m.tool == .probe) && (failed || shown != key || m.playing) { return }
         startZoom = zoom
         startOffset = offset
         startDisplay = m.display
@@ -274,7 +281,7 @@ struct Viewport: View {
       }
     }.onEnded { _ in
       defer { path = [] }
-      guard !path.isEmpty, !p.projection else { return }
+      guard !path.isEmpty, !p.projection, !failed, shown == key else { return }
       if m.tool == .probe, let a = path.first, let b = path.last {
         m.read(a == b ? [a] : [a, b], plane: p)
       } else if m.tool.editing && p == .axial && shown?.index == index {

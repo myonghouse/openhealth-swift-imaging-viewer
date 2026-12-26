@@ -49,12 +49,17 @@ extension Studio {
   }
   func export(_ ext: String) {
     guard let study else { return }
+    if maskUnavailable {
+      message = tr("Wait for a valid mask before exporting.", "마스크를 표시한 후 내보낼 수 있습니다.")
+      return
+    }
     playing = false
     let p = currentPlane
     let n = seriesIndex
     let i = p.projection ? 0 : xyz[p.axes[2]]
     let d = display
     let stl = mesh
+    let slice = sliceMask(p, i)
     guard let url = destination(ext) else { return }
     Task {
       do {
@@ -62,7 +67,7 @@ extension Studio {
         if ext == "stl", let stl {
           data = stl
         } else {
-          let frame = try await study.render(n, plane: p, index: i, display: d)
+          let frame = try await study.render(n, plane: p, index: i, display: d, sliceMask: slice)
           data = try await Task.detached(priority: .userInitiated) {
             if ext == "dcm" {
               return try SecondaryCapture.encode(

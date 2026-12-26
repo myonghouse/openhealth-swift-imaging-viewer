@@ -41,4 +41,4 @@ The Build workflow creates an ad hoc signed universal ZIP with `bash scripts/pac
 
 ## Scope
 
-This preview is for evaluation with synthetic or appropriately authorized data. It has no clinical validation or diagnostic clearance. Check skipped files and calibration before interpreting measurements. Imports are limited to 4,096 files and 512 MiB per file, with additional decoder and editing memory limits. Encapsulated video playback, PACS networking and DICOM SEG/SR export are outside this release. No server or remote analysis service is required.
+This preview is for evaluation with synthetic or appropriately authorized data. It has no clinical validation or diagnostic clearance. Check skipped files and calibration before interpreting measurements. Imports are limited to 4,096 files and 128 MiB per file, with additional decoder and editing memory limits. Encapsulated video playback, PACS networking and DICOM SEG/SR export are outside this release. No server or remote analysis service is required.

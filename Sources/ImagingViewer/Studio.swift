@@ -96,14 +96,13 @@ extension Annotation {
   var loading = false
   var status = ""
   var message: String?
-  var xyz = [0, 0, 0]
+  var xyz = [0, 0, 0] { didSet { if oldValue != xyz { invalidateProbe() } } }
   var display = Display()
   var layout = Layout.grid
   var active = Plane.axial
   var tool = Tool.locate {
     didSet {
-      angles = []
-      probe = nil
+      invalidateProbe()
     }
   }
   var angles = [EditPoint]()
@@ -130,9 +129,23 @@ extension Annotation {
   }
   var hasMask: Bool {
     _ = revision
-    return !(store?.document.strokes.isEmpty ?? true)
+    return store?.hasPaint == true
   }
   var mesh: Data?
+  var maskPending = false
+  var maskUnavailable: Bool { hasMask && series?.stack == true && !display.segment }
+  func sliceMask(_ plane: Plane, _ index: Int) -> Data? {
+    guard plane == .axial, series?.stack == false else { return nil }
+    return store?.maskSlice(index)
+  }
+  var canUndo: Bool {
+    _ = revision
+    return store?.canUndo == true
+  }
+  var canRedo: Bool {
+    _ = revision
+    return store?.canRedo == true
+  }
   var comparisons: [Int] {
     guard let study, let s = series, let id = s.subject else { return [] }
     return study.catalog.series.indices.filter { i in
@@ -253,6 +266,10 @@ extension Annotation {
     mesh = nil
   }
   func choose(_ next: Tool) {
+    if next == .probe {
+      playing = false
+      display.slab = 0
+    }
     if next.editing {
       invalidateProbe()
       if layout != .grid && layout != .single { setLayout(.single) }
@@ -270,7 +287,7 @@ extension Annotation {
     guard !p.projection else { return }
     let axis = p.axes[2]
     let n = s.dims[axis]
-    let v = xyz[axis] + delta
+    let v = xyz[axis] + (wrap ? delta % n : max(-n, min(n, delta)))
     xyz[axis] = wrap ? (v + n) % n : max(0, min(n - 1, v))
   }
   func invalidateProbe() {
@@ -280,8 +297,9 @@ extension Annotation {
     probing?.cancel()
   }
   func read(_ points: [CGPoint], plane: Plane) {
-    guard let study else { return }
-    probing?.cancel()
+    invalidateProbe()
+    guard let study, !plane.projection, !points.isEmpty, display.slab == 0 else { return }
+    playing = false
     let n = seriesIndex
     let index = xyz[plane.axes[2]]
     probe = nil
@@ -289,47 +307,70 @@ extension Annotation {
     probePlane = plane
     probing = Task {
       let r = try? await study.probe(n, plane: plane, index: index, points: points)
-      if !Task.isCancelled { probe = r }
+      guard !Task.isCancelled, self.study?.id == study.id, seriesIndex == n,
+        xyz[plane.axes[2]] == index, probePlane == plane, tool == .probe
+      else { return }
+      probe = r
     }
   }
-  func change(mask: Bool = false, _ edit: (EditStore) throws -> Void) {
+  func change(_ edit: (EditStore) throws -> Void) {
     guard let store else { return }
     do {
+      let before = store.revision
+      let previousMask = store.maskRevision
       try edit(store)
+      guard before != store.revision else { return }
       dirty.insert(seriesIndex)
       revision += 1
-      if mask { refreshMask() }
+      if previousMask != store.maskRevision { refreshMask() }
     } catch {
       message = tr("Edit rejected. Check coordinates and size.", "좌표나 크기를 확인하세요. 편집을 적용하지 못했습니다.")
     }
   }
   func refreshMask() {
     maskTask?.cancel()
-    display.segment = false
-    maskVersion += 1
-    mesh = nil
-    guard let study, let store, hasMask else { return }
+    let previous = maskTask
     let n = seriesIndex
+    let version = maskVersion + 1
+    maskVersion = version
+    display.segment = false
+    mesh = nil
+    maskPending = false
+    guard let study, let store, let s = series, s.stack else { return }
+    let needsMask = store.hasPaint
+    maskPending = needsMask
     maskTask = Task {
+      defer { if maskVersion == version { maskPending = false } }
+      await previous?.value
+      guard !Task.isCancelled else { return }
       do {
-        try await Task.sleep(for: .milliseconds(45))
-        let bytes = store.maskData()
-        if bytes.contains(1) {
-          try await study.mask(bytes, series: n)
-          try Task.checkCancellation()
-          display.segment = true
-          maskVersion += 1
+        // The native engine shares a volume budget between all loaded series.
+        // Keep only the active reconstruction. Other edits remain sparse.
+        if let old = uploadedMask, old.study == study.id, old.n != n || !needsMask {
+          try await study.clearMask(old.n)
+          uploadedMask = nil
         }
+        guard needsMask else { return }
+        try await Task.sleep(for: .milliseconds(45))
+        let snapshot = store.maskSnapshot()
+        let bytes = await Task.detached(priority: .userInitiated) { snapshot.packed() }.value
+        try Task.checkCancellation()
+        try await study.mask(bytes, series: n)
+        uploadedMask = (study.id, n)
+        try Task.checkCancellation()
+        guard self.study?.id == study.id, seriesIndex == n, maskVersion == version else { return }
+        display.segment = true
       } catch {
         if !Task.isCancelled { message = tr("Mask could not be displayed.", "마스크를 표시할 수 없습니다.") }
       }
     }
   }
+  @ObservationIgnored private var uploadedMask: (study: UUID, n: Int)?
   func edit(_ path: [CGPoint]) {
     guard let z = xyz.last, let first = path.first, let last = path.last else { return }
     var pts = path.map(EditPoint.init)
     if tool == .brush || tool == .erase {
-      change(mask: true) {
+      change {
         try $0.paint(BrushStroke(slice: z, points: pts, radius: radius, erase: tool == .erase))
       }
       return

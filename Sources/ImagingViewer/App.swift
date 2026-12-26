@@ -55,7 +55,7 @@ extension Color {
           Button(tr("Next slice", "다음 단면")) { m.step(1) }.keyboardShortcut(
             .rightArrow, modifiers: [])
           Button(tr("Reset", "초기화")) { m.reset() }.keyboardShortcut("0")
-          Button(tr("Undo edit", "편집 취소")) { m.change(mask: true) { $0.undo() } }.keyboardShortcut(
+          Button(tr("Undo edit", "편집 취소")) { m.change { $0.undo() } }.keyboardShortcut(
             "z", modifiers: [.command, .option])
         }
       }
@@ -157,7 +157,7 @@ struct Workspace: View {
         m.open(urls)
         return true
       }
-      .onChange(of: m.xyz) { _, _ in m.invalidateProbe() }
+
       .task(id: "\(m.playing)-\(m.fps)") {
         while m.playing && !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(1 / max(m.fps, 1))) } catch { return }
@@ -220,10 +220,10 @@ struct Workspace: View {
             || (t == .probe && m.currentPlane.projection))
       }
       Divider().frame(height: 19)
-      icon("arrow.uturn.backward", tr("Undo", "실행 취소")) { m.change(mask: true) { $0.undo() } }
-        .disabled(m.store?.canUndo != true)
-      icon("arrow.uturn.forward", tr("Redo", "다시 실행")) { m.change(mask: true) { $0.redo() } }
-        .disabled(m.store?.canRedo != true)
+      icon("arrow.uturn.backward", tr("Undo", "실행 취소")) { m.change { $0.undo() } }
+        .disabled(!m.canUndo)
+      icon("arrow.uturn.forward", tr("Redo", "다시 실행")) { m.change { $0.redo() } }
+        .disabled(!m.canRedo)
       Spacer()
       if m.dirty.count > 0 {
         Text("● \(m.dirty.count) " + tr("unsaved", "미저장")).font(.caption).foregroundStyle(.orange)
@@ -273,6 +273,11 @@ struct Workspace: View {
     let a = p.axes[2]
     let count = s.dims[a]
     return HStack(spacing: 10) {
+      if m.maskUnavailable {
+        Text(
+          m.maskPending ? tr("Updating mask…", "마스크 갱신 중…") : tr("Mask unavailable", "마스크 표시 불가")
+        ).foregroundStyle(.orange)
+      }
       if let probe = m.probe {
         Text("\(fmt(probe.value)) \(s.unit ?? "")").foregroundStyle(.yellow)
         if let roi = probe.roi {
@@ -286,7 +291,7 @@ struct Workspace: View {
         Spacer()
       } else {
         icon(m.playing ? "pause.fill" : "play.fill", "Cine") { m.playing.toggle() }.disabled(
-          count < 2 || m.tool.editing)
+          count < 2 || m.tool.editing || m.tool == .probe)
         Picker("", selection: $m.fps) {
           ForEach(Array(Set([5.0, 12, 24, 30, m.fps])).sorted(), id: \.self) { v in
             Text("\(fmt(v)) fps").tag(v)

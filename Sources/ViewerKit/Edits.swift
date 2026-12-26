@@ -113,12 +113,23 @@ public enum Geometry {
   private enum Change {
     case insert(Annotation, Int)
     case remove(Annotation, Int)
-    case paint(BrushStroke, [Int])
+    case paint(BrushStroke, [Int], work: Int)
   }
-  private var past: [Change] = []
-  private var future: [Change] = []
+  private var past: [Entry] = []
+  private var future: [Entry] = []
   private var masks: [Int: Data] = [:]
   private var historyCells = 0
+  private var replayWork = 0
+  private static let replayLimit = 32 * 1024 * 1024
+  private var encodedBytes = 0
+  private var paintedCounts: [Int: Int] = [:]
+  public var hasPaint: Bool { !masks.isEmpty }
+  public private(set) var revision = 0
+  public private(set) var maskRevision = 0
+  private struct Entry {
+    let change: Change
+    let byteDelta: Int
+  }
   private static let maxFile = 16 * 1024 * 1024
   private static let maxMask = 64 * 1024 * 1024
   private static let maxHistoryCells = 2 * 1024 * 1024
@@ -126,11 +137,14 @@ public enum Geometry {
   public init(document: EditDocument) throws {
     try Self.validate(document)
     self.document = document
+    encodedBytes = try JSONEncoder().encode(document).count
+    guard encodedBytes <= Self.maxFile else { throw EditError.limitExceeded }
     var work = 0
     for stroke in document.strokes {
-      let cells = try Self.raster(stroke, document.dimensions, work: &work, limit: 32 * 1024 * 1024)
+      let cells = try Self.raster(stroke, document.dimensions, work: &work, limit: Self.replayLimit)
       try apply(stroke, cells: cells)
     }
+    replayWork = work
   }
   public convenience init(seriesUID: String, dimensions: [Int], spacing: [Double]? = nil) throws {
     try self.init(
@@ -142,58 +156,79 @@ public enum Geometry {
       !document.annotations.contains(where: { $0.id == annotation.id })
     else { throw EditError.limitExceeded }
     let index = document.annotations.count
+    let cost = try costOfAppending(annotation, empty: index == 0)
     document.annotations.append(annotation)
-    remember(.insert(annotation, index))
+    remember(.insert(annotation, index), cost)
   }
   public func remove(_ id: UUID) {
     guard let i = document.annotations.firstIndex(where: { $0.id == id }) else { return }
+    guard let bytes = try? JSONEncoder().encode(document.annotations[i]).count else { return }
     let value = document.annotations.remove(at: i)
-    remember(.remove(value, i))
+    remember(.remove(value, i), -bytes - (document.annotations.isEmpty ? 0 : 1))
+  }
+  private func costOfAppending<T: Encodable>(_ item: T, empty: Bool) throws -> Int {
+    let bytes = try JSONEncoder().encode(item).count + (empty ? 0 : 1)
+    guard encodedBytes + bytes <= Self.maxFile else { throw EditError.limitExceeded }
+    return bytes
   }
   public func paint(_ stroke: BrushStroke) throws {
     try Self.validate(stroke, document.dimensions)
     guard document.strokes.count < 10000 else { throw EditError.limitExceeded }
     var work = 0
     let touched = try Self.raster(stroke, document.dimensions, work: &work, limit: 4 * 1024 * 1024)
+    guard replayWork + work <= Self.replayLimit else { throw EditError.limitExceeded }
+    let cost = try costOfAppending(stroke, empty: document.strokes.isEmpty)
     let old = masks[stroke.slice]
     let desired: UInt8 = stroke.erase ? 0 : 1
     let changed = touched.filter { (old?[$0] ?? 0) != desired }
     try apply(stroke, cells: changed)
     document.strokes.append(stroke)
-    remember(.paint(stroke, changed))
+    replayWork += work
+    remember(.paint(stroke, changed, work: work), cost)
   }
   public func undo() {
     guard let change = past.popLast() else { return }
-    switch change {
+    switch change.change {
     case .insert(_, let i): document.annotations.remove(at: i)
     case .remove(let a, let i): document.annotations.insert(a, at: i)
-    case .paint(let s, let cells):
+    case .paint(let s, let cells, let work):
       set(slice: s.slice, cells: cells, value: s.erase ? 1 : 0)
       document.strokes.removeLast()
+      replayWork -= work
     }
+    encodedBytes -= change.byteDelta
+    revision += 1
     future.append(change)
   }
   public func redo() {
     guard let change = future.popLast() else { return }
-    switch change {
+    switch change.change {
     case .insert(let a, let i): document.annotations.insert(a, at: i)
     case .remove(_, let i): document.annotations.remove(at: i)
-    case .paint(let s, let cells):
+    case .paint(let s, let cells, let work):
       set(slice: s.slice, cells: cells, value: s.erase ? 0 : 1)
       document.strokes.append(s)
+      replayWork += work
     }
+    encodedBytes += change.byteDelta
+    revision += 1
     past.append(change)
   }
-  /// Axial z-major, then y, then x. Each voxel is a single 0 or 1 byte.
-  public func maskData() -> Data {
-    let count = document.dimensions.reduce(1, *)
-    var result = Data(count: count)
-    let sliceCount = document.dimensions[0] * document.dimensions[1]
-    for (slice, data) in masks {
-      result.replaceSubrange((slice * sliceCount)..<((slice + 1) * sliceCount), with: data)
+  /// A value snapshot can be packed away from the main actor.
+  public struct MaskSnapshot: Sendable {
+    let dimensions: [Int]
+    let masks: [Int: Data]
+    public func packed() -> Data {
+      var output = Data(count: dimensions.reduce(1, *))
+      let size = dimensions[0] * dimensions[1]
+      for (z, slice) in masks { output.replaceSubrange((z * size)..<((z + 1) * size), with: slice) }
+      return output
     }
-    return result
   }
+  public func maskSnapshot() -> MaskSnapshot {
+    MaskSnapshot(dimensions: document.dimensions, masks: masks)
+  }
+  public func maskData() -> Data { maskSnapshot().packed() }
   public func maskSlice(_ slice: Int) -> Data? { masks[slice] }
   public func encoded() throws -> Data {
     let encoder = JSONEncoder()
@@ -206,31 +241,41 @@ public enum Geometry {
   public func load(_ data: Data, expectedSeriesUID: String) throws {
     guard data.count <= Self.maxFile else { throw EditError.limitExceeded }
     let incoming = try JSONDecoder().decode(EditDocument.self, from: data)
-    guard incoming.seriesUID == expectedSeriesUID else { throw EditError.wrongSeries }
+    guard document.seriesUID == expectedSeriesUID, incoming.seriesUID == expectedSeriesUID else {
+      throw EditError.wrongSeries
+    }
     guard incoming.dimensions == document.dimensions, incoming.spacing == document.spacing else {
       throw EditError.invalidDocument
     }
     let rebuilt = try EditStore(document: incoming)
     document = rebuilt.document
     masks = rebuilt.masks
+    paintedCounts = rebuilt.paintedCounts
+    replayWork = rebuilt.replayWork
+    encodedBytes = rebuilt.encodedBytes
+    revision += 1
+    maskRevision += 1
     past.removeAll()
     future.removeAll()
     historyCells = 0
   }
-  private func remember(_ change: Change) {
+  private func remember(_ change: Change, _ delta: Int) {
+    revision += 1
+    encodedBytes += delta
     future.removeAll()
-    past.append(change)
+    past.append(Entry(change: change, byteDelta: delta))
     historyCells = past.reduce(0) { result, value in
-      if case .paint(_, let cells) = value { return result + cells.count }
+      if case .paint(_, let cells, _) = value.change { return result + cells.count }
       return result
     }
     while past.count > 100 || historyCells > Self.maxHistoryCells {
-      if case .paint(_, let cells) = past.removeFirst() { historyCells -= cells.count }
+      if case .paint(_, let cells, _) = past.removeFirst().change { historyCells -= cells.count }
     }
   }
   private func apply(_ stroke: BrushStroke, cells: [Int]) throws {
     let size = document.dimensions[0] * document.dimensions[1]
     if masks[stroke.slice] == nil && !cells.isEmpty {
+      if stroke.erase { return }
       guard (masks.count + 1) * size <= Self.maxMask else { throw EditError.limitExceeded }
       masks[stroke.slice] = Data(count: size)
     }
@@ -242,8 +287,19 @@ public enum Geometry {
     var data =
       masks.removeValue(forKey: slice)
       ?? Data(count: document.dimensions[0] * document.dimensions[1])
-    for cell in cells { data[cell] = value }
-    masks[slice] = data
+    var count = paintedCounts[slice] ?? 0
+    let original = count
+    for cell in cells where data[cell] != value {
+      data[cell] = value
+      count += value == 1 ? 1 : -1
+    }
+    if count != original { maskRevision += 1 }
+    if count == 0 {
+      paintedCounts[slice] = nil
+    } else {
+      masks[slice] = data
+      paintedCounts[slice] = count
+    }
   }
   private static func validate(_ d: EditDocument) throws {
     guard d.version == 1, !d.seriesUID.isEmpty, d.seriesUID.utf8.count <= 256,
@@ -306,7 +362,7 @@ public enum Geometry {
       }
     }
     try disk(s.points[0])
-    for (a, b) in zip(s.points, s.points.dropFirst()) {
+    for (a, b) in zip(s.points, s.points.dropFirst()) where a != b {
       let steps = max(1, Int(ceil(hypot(b.x - a.x, b.y - a.y) / max(0.5, s.radius * 0.5))))
       for i in 1...steps {
         let t = Double(i) / Double(steps)

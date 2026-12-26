@@ -15,4 +15,5 @@ let package = Package(
       dependencies: [.product(name: "OpenHealthImaging", package: "OpenHealthImaging")]),
     .executableTarget(name: "ImagingViewer", dependencies: ["ViewerKit"]),
     .testTarget(name: "ViewerKitTests", dependencies: ["ViewerKit"]),
+    .testTarget(name: "ViewerReviewTests", dependencies: ["ViewerKit", "ImagingViewer"]),
   ])

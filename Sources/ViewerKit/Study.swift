@@ -112,7 +112,7 @@ public struct Study: Sendable {
       guard url.pathExtension.lowercased() != "ohmarks" else { return }
       let meta = try url.resourceValues(forKeys: keys)
       guard meta.isSymbolicLink != true, meta.isRegularFile == true else { return }
-      guard files.count < 4096, (meta.fileSize ?? 0) <= 512 * 1024 * 1024 else {
+      guard files.count < 4096, (meta.fileSize ?? 0) <= 128 * 1024 * 1024 else {
         throw ViewerError.limit
       }
       files.insert(url.standardizedFileURL)
@@ -145,7 +145,7 @@ public struct Study: Sendable {
     for (i, url) in list.enumerated() {
       try Task.checkCancellation()
       let data = try Data(contentsOf: url, options: .mappedIfSafe)
-      guard data.count <= 512 * 1024 * 1024 else { throw ViewerError.limit }
+      guard data.count <= 128 * 1024 * 1024 else { throw ViewerError.limit }
       _ = try await session.execute(#"{"op":"add"}"#, bytes: data)
       if i % 8 == 0 || i + 1 == list.count { progress(i + 1, list.count) }
     }
@@ -159,7 +159,9 @@ public struct Study: Sendable {
     try Task.checkCancellation()
     return result
   }
-  public func render(_ n: Int, plane: Plane, index: Int, display d: Display) async throws -> Frame {
+  public func render(_ n: Int, plane: Plane, index: Int, display d: Display, sliceMask: Data? = nil)
+    async throws -> Frame
+  {
     guard catalog.series.indices.contains(n) else { throw ViewerError.invalid }
     let s = catalog.series[n]
     let axes = plane.axes
@@ -181,8 +183,23 @@ public struct Study: Sendable {
         c["blend"] = d.blend
       }
     }
+    var pixels = try await run(c)
+    // Single-frame and cine series have no volume grid. Use the same tint as the native overlay.
+    if let mask = sliceMask {
+      guard plane == .axial, !s.stack, mask.count == s.dims[0] * s.dims[1],
+        pixels.count == mask.count * 4
+      else { throw ViewerError.geometry }
+      try pixels.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+        for (i, v) in mask.enumerated() where v != 0 {
+          if v != 1 { throw ViewerError.invalid }
+          bytes[4 * i] = bytes[4 * i] / 2 + 122
+          bytes[4 * i + 1] = bytes[4 * i + 1] / 2 + 54
+          bytes[4 * i + 2] = bytes[4 * i + 2] / 2 + 12
+        }
+      }
+    }
     return try Frame(
-      await run(c), width: plane.projection ? d.size : s.dims[axes[0]],
+      pixels, width: plane.projection ? d.size : s.dims[axes[0]],
       height: plane.projection ? d.size : s.dims[axes[1]], index: index)
   }
   public func autoWindow(_ series: Int, index: Int) async throws -> AutoWindow {
@@ -199,6 +216,7 @@ public struct Study: Sendable {
         "points": points.map { [$0.x, $0.y] }, "mode": "circle",
       ]))
   }
+  public func clearMask(_ n: Int) async throws { try await session.clearSegmentation(series: n) }
   public func mask(_ data: Data, series: Int) async throws {
     try await session.setSegmentation(data, series: series)
   }
