@@ -69,7 +69,12 @@ extension View {
   @ViewBuilder func controlChrome(radius: CGFloat = 22) -> some View {
     #if compiler(>=6.2)
       if #available(iOS 26.0, macOS 26.0, *) {
-        self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        self.background {
+          Color.clear.glassEffect(.regular, in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.13), lineWidth: 0.75))
+            .allowsHitTesting(false)
+        }
       } else {
         self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius))
       }
