@@ -166,24 +166,38 @@ extension Annotation {
   @ObservationIgnored var maskTask: Task<Void, Never>?
   @ObservationIgnored var probing: Task<Void, Never>?
   var openingID = UUID()
-  func confirm(_ prompt: String) -> Bool {
-    let a = NSAlert()
-    a.messageText = prompt
-    a.informativeText = tr("Unsaved annotations and masks will be lost.", "저장하지 않은 주석과 마스크가 사라집니다.")
-    a.addButton(withTitle: tr("Cancel", "취소"))
-    a.addButton(withTitle: tr("Discard", "버리기"))
-    return a.runModal() == .alertSecondButtonReturn
-  }
-  func importPanel() {
-    let p = NSOpenPanel()
-    p.canChooseDirectories = true
-    p.canChooseFiles = true
-    p.allowsMultipleSelection = true
-    p.prompt = tr("Open DICOM", "DICOM 열기")
-    if p.runModal() == .OK { open(p.urls) }
-  }
-  func open(_ urls: [URL] = [], history: Bool = false) {
-    guard dirty.isEmpty || confirm(tr("Replace the study?", "영상을 교체할까요?")) else { return }
+  #if os(iOS)
+    var pendingDiscard: (() -> Void)?
+    var mobileFiles = MobileFiles()
+  #else
+    func confirm(_ prompt: String) -> Bool {
+      let a = NSAlert()
+      a.messageText = prompt
+      a.informativeText = tr(
+        "Unsaved annotations and masks will be lost.", "저장하지 않은 주석과 마스크가 사라집니다.")
+      a.addButton(withTitle: tr("Cancel", "취소"))
+      a.addButton(withTitle: tr("Discard", "버리기"))
+      return a.runModal() == .alertSecondButtonReturn
+    }
+    func importPanel() {
+      let p = NSOpenPanel()
+      p.canChooseDirectories = true
+      p.canChooseFiles = true
+      p.allowsMultipleSelection = true
+      p.prompt = tr("Open DICOM", "DICOM 열기")
+      if p.runModal() == .OK { open(p.urls) }
+    }
+  #endif
+  func open(_ urls: [URL] = [], history: Bool = false, discardConfirmed: Bool = false) {
+    #if os(iOS)
+      if !dirty.isEmpty && !discardConfirmed {
+        pendingDiscard = { [weak self] in self?.open(urls, history: history, discardConfirmed: true)
+        }
+        return
+      }
+    #else
+      guard dirty.isEmpty || confirm(tr("Replace the study?", "영상을 교체할까요?")) else { return }
+    #endif
     opening?.cancel()
     playing = false
     loading = true
@@ -197,6 +211,10 @@ extension Annotation {
         if urls.isEmpty {
           next = try await Study.samples(modalities: !history)
         } else {
+          #if os(iOS)
+            let grants = urls.filter { $0.startAccessingSecurityScopedResource() }
+            defer { for url in grants { url.stopAccessingSecurityScopedResource() } }
+          #endif
           next = try await Study.open(urls) { i, n in
             Task { @MainActor in if self.openingID == ticket { self.status = "DICOM   \(i) / \(n)" }
             }

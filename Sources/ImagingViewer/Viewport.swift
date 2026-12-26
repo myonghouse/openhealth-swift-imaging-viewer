@@ -69,20 +69,25 @@ struct Viewport: View {
         labels
       }
       .clipped().contentShape(Rectangle())
-      .background {
-        if !p.projection {
-          SliceWheel { delta in
-            guard !m.loading, !m.tool.editing || p == .axial else { return }
-            m.playing = false
-            m.active = p
-            m.step(delta, plane: p)
+      #if os(macOS)
+        .background {
+          if !p.projection {
+            SliceWheel { delta in
+              guard !m.loading, !m.tool.editing || p == .axial else { return }
+              m.playing = false
+              m.active = p
+              m.step(delta, plane: p)
+            }
           }
         }
-      }
+      #endif
       .gesture(drag(map))
       .simultaneousGesture(
         MagnificationGesture().onChanged { v in
-          if pinching == nil { pinching = zoom }
+          if pinching == nil {
+            pinching = zoom
+            path = []
+          }
           zoom = max(0.3, min(12, (pinching ?? 1) * v))
         }.onEnded { _ in pinching = nil }
       )
@@ -107,7 +112,9 @@ struct Viewport: View {
                 ? "arrow.up.left.and.arrow.down.right" : "square.grid.2x2"
             ).padding(8)
           }
-          .buttonStyle(.plain).disabled(!s.stack)
+          .accessibilityLabel(m.layout == .grid ? tr("Expand pane", "화면 확대") : "MPR").buttonStyle(
+            .plain
+          ).disabled(!s.stack)
         }.padding(5)
       }
     }
@@ -248,6 +255,7 @@ struct Viewport: View {
   }
   private func drag(_ map: Mapping) -> some Gesture {
     DragGesture(minimumDistance: 0).onChanged { e in
+      guard pinching == nil else { return }
       if path.isEmpty {
         guard !m.tool.editing || p == .axial else { return }
         guard
@@ -282,6 +290,7 @@ struct Viewport: View {
       }
     }.onEnded { e in
       defer { path = [] }
+      guard pinching == nil, !path.isEmpty else { return }
       if p.projection, m.tool == .locate, shown == key, !failed,
         hypot(e.translation.width, e.translation.height) <= 3, map.rect.contains(e.location)
       {

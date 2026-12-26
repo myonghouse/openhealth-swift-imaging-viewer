@@ -1,7 +1,18 @@
-import AppKit
 import SceneKit
 import SwiftUI
 import ViewerKit
+
+#if os(macOS)
+  import AppKit
+  private typealias SceneHost = NSViewRepresentable
+  private typealias SceneTap = NSClickGestureRecognizer
+  private typealias SceneColor = NSColor
+#else
+  import UIKit
+  private typealias SceneHost = UIViewRepresentable
+  private typealias SceneTap = UITapGestureRecognizer
+  private typealias SceneColor = UIColor
+#endif
 
 struct SurfaceView: View {
   let data: Data
@@ -33,24 +44,31 @@ struct SurfaceView: View {
             } label: {
               Image(systemName: "arrow.up.left.and.arrow.down.right")
             }
-            .help(tr("Fit surface", "표면 맞춤"))
+            .accessibilityLabel(tr("Fit surface", "표면 맞춤")).help(tr("Fit surface", "표면 맞춤"))
           }
           HStack(spacing: 8) {
             Picker(tr("Orientation", "방향"), selection: $view) {
               ForEach(SurfaceOrientation.allCases) { item in
                 Text(item.label).tag(item)
               }
-            }.pickerStyle(.segmented).frame(maxWidth: 290)
+            }
+            #if os(iOS)
+              .pickerStyle(.menu)
+            #else
+              .pickerStyle(.segmented).frame(maxWidth: 290)
+            #endif
             Toggle(tr("Wireframe", "와이어프레임"), isOn: $wireframe).toggleStyle(.button)
             Spacer()
           }
           Spacer()
-          Text(
-            tr(
-              "Click to locate in MPR · drag to orbit · scroll to zoom",
-              "클릭하여 단면 이동 · 드래그로 회전 · 스크롤로 확대")
-          )
-          .font(.caption).foregroundStyle(.secondary)
+          #if os(macOS)
+            Text(
+              tr(
+                "Click to locate in MPR · drag to orbit · scroll to zoom",
+                "클릭하여 단면 이동 · 드래그로 회전 · 스크롤로 확대")
+            )
+            .font(.caption).foregroundStyle(.secondary)
+          #endif
         }.padding(14)
       } else if let failure {
         ContentUnavailableView(
@@ -93,7 +111,7 @@ private enum SurfaceOrientation: String, CaseIterable, Identifiable {
   }
 }
 
-private struct SurfaceCanvas: NSViewRepresentable {
+private struct SurfaceCanvas: SceneHost {
   let mesh: SurfaceMesh
   let series: Series
   let selection: Structure?
@@ -103,23 +121,32 @@ private struct SurfaceCanvas: NSViewRepresentable {
   let orientation: SurfaceOrientation
   let reset: Int
   func makeCoordinator() -> Coordinator { Coordinator() }
-  func makeNSView(context: Context) -> SCNView {
+  #if os(macOS)
+    func makeNSView(context: Context) -> SCNView { makeCanvas(context) }
+    func updateNSView(_ view: SCNView, context: Context) { updateCanvas(view, context: context) }
+  #else
+    func makeUIView(context: Context) -> SCNView { makeCanvas(context) }
+    func updateUIView(_ view: SCNView, context: Context) { updateCanvas(view, context: context) }
+  #endif
+  private func makeCanvas(_ context: Context) -> SCNView {
     let view = SCNView(frame: .zero)
     view.backgroundColor = .clear
     view.allowsCameraControl = true
     view.antialiasingMode = .multisampling4X
     view.preferredFramesPerSecond = 60
     view.isPlaying = false
-    view.rendersContinuously = false
+    #if os(macOS)
+      view.rendersContinuously = false
+    #endif
     view.defaultCameraController.interactionMode = .orbitTurntable
     view.defaultCameraController.inertiaEnabled = false
-    let tap = NSClickGestureRecognizer(
+    let tap = SceneTap(
       target: context.coordinator, action: #selector(Coordinator.pick(_:)))
-    tap.numberOfClicksRequired = 1
+
     view.addGestureRecognizer(tap)
     return view
   }
-  func updateNSView(_ view: SCNView, context: Context) {
+  private func updateCanvas(_ view: SCNView, context: Context) {
     let c = context.coordinator
     c.pickAction = { [mesh, series, onPick] position in
       if let point = mesh.voxel(at: position, series: series) { onPick(point, false) }
@@ -139,8 +166,8 @@ private struct SurfaceCanvas: NSViewRepresentable {
         data: nil, primitiveType: .triangles, primitiveCount: mesh.triangleCount, bytesPerIndex: 4)
       let geometry = SCNGeometry(sources: [positions, normals], elements: [element])
       let material = SCNMaterial()
-      material.diffuse.contents = NSColor(srgbRed: 0.80, green: 0.85, blue: 0.86, alpha: 1)
-      material.specular.contents = NSColor(white: 0.25, alpha: 1)
+      material.diffuse.contents = SceneColor(red: 0.80, green: 0.85, blue: 0.86, alpha: 1)
+      material.specular.contents = SceneColor(white: 0.25, alpha: 1)
       material.shininess = 0.35
       material.isDoubleSided = true
       geometry.materials = [material]
@@ -182,7 +209,7 @@ private struct SurfaceCanvas: NSViewRepresentable {
       c.surface?.opacity = selection == nil ? 1 : 0.22
       if let selection, let node = c.surface {
         let overlay = SCNNode()
-        let color: NSColor = selection.shape == .rounded ? .systemOrange : .systemCyan
+        let color: SceneColor = selection.shape == .rounded ? .systemOrange : .systemCyan
         let samples = selection.samples.map { $0.mm(series.spacing) - mesh.gridOffset }
         let dots = Self.primitive(samples, lines: false, color: color)
         overlay.addChildNode(dots)
@@ -229,7 +256,7 @@ private struct SurfaceCanvas: NSViewRepresentable {
       c.reset = reset
     }
   }
-  private static func material(_ color: NSColor) -> SCNMaterial {
+  private static func material(_ color: SceneColor) -> SCNMaterial {
     let material = SCNMaterial()
     material.lightingModel = .constant
     material.diffuse.contents = color
@@ -237,7 +264,8 @@ private struct SurfaceCanvas: NSViewRepresentable {
     material.writesToDepthBuffer = false
     return material
   }
-  private static func primitive(_ points: [SIMD3<Float>], lines: Bool, color: NSColor) -> SCNNode {
+  private static func primitive(_ points: [SIMD3<Float>], lines: Bool, color: SceneColor) -> SCNNode
+  {
     let vertices = points.map { SCNVector3($0.x, $0.y, $0.z) }
     let source = SCNGeometrySource(vertices: vertices)
     let ids: [Int32] =
@@ -264,7 +292,7 @@ private struct SurfaceCanvas: NSViewRepresentable {
     var location: GridPoint?
     weak var pin: SCNNode?
     weak var overlay: SCNNode?
-    @objc func pick(_ sender: NSClickGestureRecognizer) {
+    @objc func pick(_ sender: SceneTap) {
       guard let scene = sender.view as? SCNView else { return }
       let click = sender.location(in: scene)
       // The highlighted points draw through the contextual surface. Pick visible
@@ -274,15 +302,15 @@ private struct SurfaceCanvas: NSViewRepresentable {
       var depth: CGFloat = 1
       for (point, v) in targets {
         let screen = scene.projectPoint(SCNVector3(v.x, v.y, v.z))
-        let dx = screen.x - click.x
-        let dy = screen.y - click.y
+        let dx = CGFloat(screen.x) - click.x
+        let dy = CGFloat(screen.y) - click.y
         let distance = dx * dx + dy * dy
         if screen.z >= 0 && screen.z <= 1
-          && (distance < best || (distance == best && screen.z < depth))
+          && (distance < best || (distance == best && CGFloat(screen.z) < depth))
         {
           closest = point
           best = distance
-          depth = screen.z
+          depth = CGFloat(screen.z)
         }
       }
       if let closest {

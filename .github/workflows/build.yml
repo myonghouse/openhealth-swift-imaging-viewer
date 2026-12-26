@@ -11,17 +11,19 @@ concurrency:
   cancel-in-progress: true
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - run: bash scripts/engine.sh
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+      - run: bash scripts/engine.sh --apple
       - run: swift test
       - run: bash scripts/package.sh
+      - name: Build iPhone and iPad for device and simulator
+        run: bash scripts/mobile.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OpenHealth-Imaging-universal

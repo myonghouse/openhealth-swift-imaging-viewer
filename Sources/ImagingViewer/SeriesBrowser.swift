@@ -18,6 +18,12 @@ struct Browser: View {
             let selected = m.seriesIndex == i
             Button {
               m.select(i)
+              #if os(iOS)
+                if !s.video && m.mobileFiles.panel == .series {
+                  m.setLayout(.single)
+                  m.mobileFiles.panel = nil
+                }
+              #endif
             } label: {
               VStack(alignment: .leading, spacing: 6) {
                 Thumbnail(study: study, s: s, n: i).frame(height: 83).frame(maxWidth: .infinity)

@@ -11,3 +11,6 @@ dist/
 *.pem
 *.mobileprovision
 preview.png
+
+xcuserdata/
+*.xcuserstate

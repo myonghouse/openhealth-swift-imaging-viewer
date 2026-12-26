@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../imaging"
+if [[ "${1:-}" == --apple ]]; then
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}"
+    exec bash scripts/apple.sh
+fi
 export MACOSX_DEPLOYMENT_TARGET=13.0
 dest="$PWD/apple/Artifacts"
 mkdir -p "$dest"

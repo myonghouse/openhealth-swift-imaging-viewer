@@ -2,11 +2,17 @@
 
 [![Build](https://github.com/myonghouse/openhealth-swift-imaging-viewer/actions/workflows/build.yml/badge.svg)](https://github.com/myonghouse/openhealth-swift-imaging-viewer/actions/workflows/build.yml)
 
-A local DICOM viewer and annotation editor for macOS 14 or later on Apple silicon and Intel. SwiftUI and SceneKit share the [Rust imaging engine](https://github.com/myonghouse/openhealth-lib-imaging) with [OpenHealth Web](https://github.com/myonghouse/openhealth-web).
+A local DICOM viewer and annotation editor for macOS 14+ on Apple silicon and Intel, iOS 17+ and iPadOS 17+. SwiftUI and SceneKit share the [Rust imaging engine](https://github.com/myonghouse/openhealth-lib-imaging) with [OpenHealth Web](https://github.com/myonghouse/openhealth-web).
 
 [Download a macOS build](https://github.com/myonghouse/openhealth-swift-imaging-viewer/releases) · [한국어 편집 화면](docs/annotations.png)
 
 ![Linked MPR and rendered volume from a synthetic chest phantom](docs/workspace.png)
+
+## iPhone and iPad
+
+Open the folder menu to import DICOM files or a study folder from Files. On iPhone, start with one slice, use the lower slider to navigate and pinch to zoom. Tap the layout control to switch to MPR, a volume or a surface. Tap the sliders icon to adjust the display or find shapes. On iPad, expand the window to keep the series and inspector beside the images. The More menu includes tools, focus mode, undo, edits and exports.
+
+Native Liquid Glass is applied to controls on iOS, iPadOS and macOS 26 and later. Earlier systems use standard materials. The image canvas stays opaque.
 
 ## Review a study
 
@@ -50,6 +56,16 @@ bash scripts/engine.sh
 swift test
 swift run ImagingViewer
 ```
+
+For the iOS app, use Xcode 26+ on Apple silicon. From the same checkout, build the combined framework before opening the checked-in project. The macOS-only engine command above replaces the framework, so repeat the combined build if switching back to iOS.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+bash scripts/engine.sh --apple
+open Mobile/OpenHealthMobile.xcodeproj
+```
+
+Choose **OpenHealthMobile** and an Apple silicon simulator. For a physical device, select a signing team and a unique bundle identifier in Xcode. Run `bash scripts/mobile.sh` to compile both unsigned Release targets. No App Store or TestFlight build is included. Developer ID distribution also uses the combined framework and needs all four Rust targets.
 
 The Build workflow creates an ad hoc signed universal ZIP with `bash scripts/package.sh`. For a Developer ID release, set `SIGN_ID` and `NOTARY_PROFILE` in a local signing environment and run `bash scripts/distribute.sh`. It notarizes and staples both the app and disk image.
 

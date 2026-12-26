@@ -65,36 +65,39 @@ struct Compare: View {
 }
 
 /// Observe the wheel only over this viewport and leave scrolling in other panes intact.
-struct SliceWheel: NSViewRepresentable {
-  let action: (Int) -> Void
-  final class Wheel: NSView {
-    var handle: ((Int) -> Void)?
-    var monitor: Any?
-    var remainder = 0.0
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      if let monitor {
-        NSEvent.removeMonitor(monitor)
-        self.monitor = nil
-      }
-      guard window != nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-        guard let self, let window = self.window, window == event.window,
-          window.attachedSheet == nil,
-          self.bounds.contains(self.convert(event.locationInWindow, from: nil))
-        else { return event }
-        self.remainder += event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 18 : 1)
-        let delta = Int(self.remainder)
-        if delta != 0 {
-          self.handle?(-max(-6, min(6, delta)))
-          self.remainder -= Double(delta)
+#if os(macOS)
+  struct SliceWheel: NSViewRepresentable {
+    let action: (Int) -> Void
+    final class Wheel: NSView {
+      var handle: ((Int) -> Void)?
+      var monitor: Any?
+      var remainder = 0.0
+      override func hitTest(_ point: NSPoint) -> NSView? { nil }
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor {
+          NSEvent.removeMonitor(monitor)
+          self.monitor = nil
         }
-        return nil
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+          guard let self, let window = self.window, window == event.window,
+            window.attachedSheet == nil,
+            self.bounds.contains(self.convert(event.locationInWindow, from: nil))
+          else { return event }
+          self.remainder += event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 18 : 1)
+          let delta = Int(self.remainder)
+          if delta != 0 {
+            self.handle?(-max(-6, min(6, delta)))
+            self.remainder -= Double(delta)
+          }
+          return nil
+        }
       }
+      deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
-    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    func makeNSView(context: Context) -> Wheel { Wheel() }
+    func updateNSView(_ nsView: Wheel, context: Context) { nsView.handle = action }
   }
-  func makeNSView(context: Context) -> Wheel { Wheel() }
-  func updateNSView(_ nsView: Wheel, context: Context) { nsView.handle = action }
-}
+
+#endif

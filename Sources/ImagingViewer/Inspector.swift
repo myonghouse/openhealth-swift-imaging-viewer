@@ -26,7 +26,12 @@ struct Inspector: View {
           }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
       }
-    }.background(Color.panel).font(.system(size: 12))
+    }.background(Color.panel)
+      #if os(iOS)
+        .font(.subheadline)
+      #else
+        .font(.system(size: 12))
+      #endif
   }
   private func heading(_ text: String) -> some View {
     Text(text.uppercased()).font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(
@@ -45,7 +50,7 @@ struct Inspector: View {
             value.wrappedValue = max(range.lowerBound, min(range.upperBound, value.wrappedValue))
           }
       }
-      Slider(value: value, in: range).controlSize(.small)
+      Slider(value: value, in: range).controlSize(.small).accessibilityLabel(name)
     }
   }
   @ViewBuilder private var display: some View {

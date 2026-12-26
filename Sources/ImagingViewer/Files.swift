@@ -84,17 +84,4 @@ extension Studio {
       } catch { message = tr("Export failed.", "내보내기에 실패했습니다.") }
     }
   }
-  func autoWindow() {
-    guard let study else { return }
-    let n = seriesIndex
-    let i = xyz[2]
-    Task {
-      do {
-        let w = try await study.autoWindow(n, index: i)
-        guard self.study?.id == study.id, n == seriesIndex, xyz[2] == i else { return }
-        display.center = w.center
-        display.width = w.width
-      } catch { message = tr("No automatic window is available.", "자동 창 조절을 사용할 수 없습니다.") }
-    }
-  }
 }

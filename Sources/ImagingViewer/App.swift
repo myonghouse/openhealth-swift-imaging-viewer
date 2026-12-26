@@ -5,11 +5,6 @@ import ViewerKit
   import SceneKit
 #endif
 
-extension Color {
-  static let panel = Color(red: 0.079, green: 0.094, blue: 0.117)
-  static let bar = Color(red: 0.112, green: 0.132, blue: 0.162)
-  static let accent = Color(red: 0.26, green: 0.83, blue: 0.86)
-}
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
   let model = Studio()
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -118,19 +113,23 @@ struct Workspace: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      header
-      Divider()
-      if let study = m.study, let s = m.series {
-        tools
+      if #available(macOS 26.0, *) {
+        header.controlChrome().padding(.horizontal, 10).padding(.vertical, 5)
+      } else {
+        header.background(Color.panel)
         Divider()
+      }
+      if let study = m.study, let s = m.series {
+        tools.controlChrome().padding(.horizontal, 10).padding(.bottom, 7)
         HStack(spacing: 0) {
           if m.showLeft {
             Browser(m: m, study: study).frame(width: 186)
             Divider()
           }
           VStack(spacing: 0) {
-            canvas(study, s).id("\(study.id)-\(m.seriesIndex)").background(.black)
-            bottom(s)
+            StudyCanvas(m: m, study: study, s: s).id("\(study.id)-\(m.seriesIndex)").background(
+              .black)
+            bottom(s).controlChrome().padding(.horizontal, 9).padding(.vertical, 7)
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
           if m.showRight {
             Divider()
@@ -144,7 +143,7 @@ struct Workspace: View {
         }
         Spacer()
       }
-    }.background(Color.panel)
+    }.background(WorkspaceBackdrop())
       .disabled(m.loading)
       .overlay {
         if m.loading {
@@ -221,7 +220,7 @@ struct Workspace: View {
       } label: {
         Label(tr("Export", "내보내기"), systemImage: "square.and.arrow.up")
       }.fixedSize().disabled(m.study == nil)
-    }.padding(.horizontal, 15).frame(height: 52).background(Color.panel)
+    }.padding(.horizontal, 15).frame(height: 48)
   }
   private var tools: some View {
     HStack(spacing: 7) {
@@ -254,41 +253,16 @@ struct Workspace: View {
       icon("plus", tr("Crosshair", "십자선"), on: m.crosshair) { m.crosshair.toggle() }
       icon("arrow.counterclockwise", tr("Reset view", "보기 초기화")) { m.reset() }
       icon("sidebar.right", tr("Inspector", "속성"), on: m.showRight) { m.showRight.toggle() }
-    }.padding(.horizontal, 11).frame(height: 43).background(Color.bar)
+    }.padding(.horizontal, 11).frame(height: 40)
   }
   private func icon(
     _ name: String, _ help: String, on: Bool = false, _ action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      Image(systemName: name).font(.system(size: 15)).frame(width: 31, height: 29).background(
-        on ? Color.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
+      Image(systemName: name).font(.system(size: 15)).frame(width: 31, height: 30).background(
+        on ? Color.accent.opacity(0.19) : .clear, in: Capsule())
     }.buttonStyle(.plain).foregroundStyle(on ? Color.accent : .primary).help(help)
       .accessibilityLabel(help)
-  }
-  @ViewBuilder private func canvas(_ study: Study, _ s: Series) -> some View {
-    switch m.layout {
-    case .compare:
-      HStack(spacing: 2) {
-        VStack {
-          Text("#\(m.seriesIndex+1)   \(s.date ?? "")   \(s.label)").padding(12)
-          Viewport(m: m, study: study, s: s, p: .axial)
-        }
-        Compare(m: m, study: study)
-      }
-    case .grid:
-      VStack(spacing: 2) {
-        HStack(spacing: 2) {
-          Viewport(m: m, study: study, s: s, p: .axial)
-          Viewport(m: m, study: study, s: s, p: .coronal)
-        }
-        HStack(spacing: 2) {
-          Viewport(m: m, study: study, s: s, p: .sagittal)
-          Viewport(m: m, study: study, s: s, p: .volume)
-        }
-      }
-    case .surface: SurfacePanel(m: m, study: study)
-    default: Viewport(m: m, study: study, s: s, p: m.currentPlane).id(m.currentPlane)
-    }
   }
   private func bottom(_ s: Series) -> some View {
     let p = m.active.projection ? Plane.axial : m.active
@@ -327,6 +301,6 @@ struct Workspace: View {
         ).disabled(count < 2)
         Text("\(m.xyz[a]+1) / \(count)").monospacedDigit()
       }
-    }.padding(.horizontal, 13).font(.caption).frame(height: 44).background(Color.panel)
+    }.padding(.horizontal, 13).font(.caption).frame(height: 40)
   }
 }

@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${SIGN_ID:?Set SIGN_ID to your Developer ID signing identity}"
 : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to your notarytool keychain profile}"
-bash scripts/engine.sh
+bash scripts/engine.sh --apple
 swift test
 bash scripts/package.sh
 stage=$(mktemp -d "$PWD/dist/release.XXXXXX")
