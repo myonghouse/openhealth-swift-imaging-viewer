@@ -227,3 +227,119 @@ public struct Study: Sendable {
     ])
   }
 }
+
+extension Study {
+  public func structures(
+    _ series: Int, lower: Double, upper: Double, progress: @Sendable (Double) -> Void = { _ in }
+  ) async throws -> StructureSearch {
+    guard catalog.series.indices.contains(series), lower.isFinite, upper.isFinite, lower <= upper
+    else { throw ViewerError.invalid }
+    let s = catalog.series[series]
+    guard s.stack, !s.color, ["CT", "MR"].contains(s.modality) else { throw ViewerError.geometry }
+    let area = s.dims[0] * s.dims[1]
+    let depth = s.dims[2]
+    guard area * depth <= 128 << 20 else { throw ViewerError.limit }
+    var data = [UInt8](repeating: 0, count: area * depth)
+    let low = Float(lower)
+    let high = Float(upper)
+    for z in 0..<depth {
+      let bytes = try await run(["op": "hu", "series": series, "index": z])
+      guard bytes.count == area * 4 else { throw ViewerError.invalid }
+      try bytes.withUnsafeBytes { r in
+        for i in 0..<area {
+          if i & 65535 == 0 { try Task.checkCancellation() }
+          let v = Float(
+            bitPattern: UInt32(
+              littleEndian: r.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self)))
+          if v >= low && v <= high { data[z * area + i] = 1 }
+        }
+      }
+      if z % 8 == 0 { progress(Double(z) / Double(depth) * 0.8) }
+    }
+    progress(0.8)
+    let report = try StructureSearch.scan(
+      binary: data, dims: s.dims, spacing: s.spacing, lower: lower, upper: upper)
+    progress(1)
+    return report
+  }
+}
+
+extension Study {
+  /// Trace the engine's projection ray in source-grid coordinates. For MIP use
+  /// the peak source value, with the nearest sample winning equal-value ties.
+  public func pick(
+    _ n: Int, plane: Plane, u: Double, v: Double, display d: Display,
+    mask: EditStore.MaskSnapshot? = nil
+  ) async throws -> GridPoint? {
+    guard plane.projection, catalog.series.indices.contains(n), catalog.series[n].stack,
+      (0..<1).contains(u), (0..<1).contains(v), (64...1024).contains(d.size),
+      d.yaw.isFinite, d.pitch.isFinite
+    else { throw ViewerError.geometry }
+    let s = catalog.series[n]
+    guard !d.segment || mask?.dimensions == s.dims else { throw ViewerError.invalid }
+    let spacing = SIMD3<Float>(Float(s.spacing[0]), Float(s.spacing[1]), Float(s.spacing[2]))
+    let dims = SIMD3<Float>(Float(s.dims[0]), Float(s.dims[1]), Float(s.dims[2]))
+    let extent = dims * spacing
+    let span = sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z)
+    let scale = span * 0.79 / Float(d.size)
+    let yaw = Float(d.yaw) * (.pi / 180)
+    let pitch = Float(d.pitch) * (.pi / 180)
+    let right = SIMD3<Float>(cos(yaw), -sin(yaw), 0)
+    let forward = SIMD3<Float>(sin(yaw) * cos(pitch), cos(yaw) * cos(pitch), -sin(pitch))
+    let down = SIMD3<Float>(-sin(pitch) * sin(yaw), -sin(pitch) * cos(yaw), -cos(pitch))
+    let dir = forward / spacing
+    let du = (Float(Int(u * Double(d.size))) + 0.5 - Float(d.size) * 0.5) * scale
+    let dv = (Float(Int(v * Double(d.size))) + 0.5 - Float(d.size) * 0.5) * scale
+    let origin = dims * 0.5 + (right * du + down * dv) / spacing
+    let step = max(min(spacing.x, spacing.y, spacing.z) * 0.72, span / 1152)
+    guard span.isFinite, step > 0 else { throw ViewerError.geometry }
+    var t = -span
+    var stop = span
+    for k in 0..<3 {
+      if abs(dir[k]) < 1e-8 {
+        if origin[k] < 0 || origin[k] >= dims[k] { return nil }
+      } else {
+        let a = -origin[k] / dir[k]
+        let b = (dims[k] - origin[k]) / dir[k]
+        t = max(t, min(a, b))
+        stop = min(stop, max(a, b))
+      }
+    }
+    var peak = -Float.infinity
+    var best: GridPoint?
+    var lastZ = -1
+    var bytes = Data()
+    while t < stop {
+      try Task.checkCancellation()
+      let position = origin + dir * t
+      func coord(_ k: Int) -> Int { max(0, min(s.dims[k] - 1, Int(position[k]))) }
+      let x = coord(0)
+      let y = coord(1)
+      let z = coord(2)
+      let offset = y * s.dims[0] + x
+      if d.segment {
+        if mask?.masks[z]?[offset] == 1 { return GridPoint(x, y, z) }
+      } else {
+        if lastZ != z {
+          bytes = try await run(["op": "hu", "series": n, "index": z])
+          guard bytes.count == s.dims[0] * s.dims[1] * 4 else { throw ViewerError.invalid }
+          lastZ = z
+        }
+        let value = bytes.withUnsafeBytes {
+          Float(
+            bitPattern: UInt32(
+              littleEndian: $0.loadUnaligned(fromByteOffset: offset * 4, as: UInt32.self)))
+        }
+        if plane == .volume {
+          if value >= Float(d.threshold) && value <= Float(d.upper) { return GridPoint(x, y, z) }
+        } else if value > peak {
+          peak = value
+          best = GridPoint(x, y, z)
+        }
+      }
+      guard t + step > t else { break }
+      t += step
+    }
+    return best
+  }
+}

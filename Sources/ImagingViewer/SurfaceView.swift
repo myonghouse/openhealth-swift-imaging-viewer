@@ -5,6 +5,10 @@ import ViewerKit
 
 struct SurfaceView: View {
   let data: Data
+  let series: Series
+  let selection: Structure?
+  let marker: GridPoint?
+  let onPick: (GridPoint, Bool) -> Void
   @State private var mesh: SurfaceMesh?
   @State private var failure: String?
   @State private var wireframe = false
@@ -14,7 +18,9 @@ struct SurfaceView: View {
     ZStack(alignment: .topLeading) {
       Color(red: 0.035, green: 0.05, blue: 0.075)
       if let mesh {
-        SurfaceCanvas(mesh: mesh, wireframe: wireframe, orientation: view, reset: reset)
+        SurfaceCanvas(
+          mesh: mesh, series: series, selection: selection, marker: marker, onPick: onPick,
+          wireframe: wireframe, orientation: view, reset: reset)
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 8) {
             Label(tr("Surface", "표면"), systemImage: "cube.transparent")
@@ -41,8 +47,8 @@ struct SurfaceView: View {
           Spacer()
           Text(
             tr(
-              "Drag to orbit · two-finger drag to pan · scroll to zoom",
-              "드래그로 회전 · 두 손가락 드래그로 이동 · 스크롤로 확대")
+              "Click to locate in MPR · drag to orbit · scroll to zoom",
+              "클릭하여 단면 이동 · 드래그로 회전 · 스크롤로 확대")
           )
           .font(.caption).foregroundStyle(.secondary)
         }.padding(14)
@@ -89,6 +95,10 @@ private enum SurfaceOrientation: String, CaseIterable, Identifiable {
 
 private struct SurfaceCanvas: NSViewRepresentable {
   let mesh: SurfaceMesh
+  let series: Series
+  let selection: Structure?
+  let marker: GridPoint?
+  let onPick: (GridPoint, Bool) -> Void
   let wireframe: Bool
   let orientation: SurfaceOrientation
   let reset: Int
@@ -103,10 +113,18 @@ private struct SurfaceCanvas: NSViewRepresentable {
     view.rendersContinuously = false
     view.defaultCameraController.interactionMode = .orbitTurntable
     view.defaultCameraController.inertiaEnabled = false
+    let tap = NSClickGestureRecognizer(
+      target: context.coordinator, action: #selector(Coordinator.pick(_:)))
+    tap.numberOfClicksRequired = 1
+    view.addGestureRecognizer(tap)
     return view
   }
   func updateNSView(_ view: SCNView, context: Context) {
     let c = context.coordinator
+    c.pickAction = { [mesh, series, onPick] position in
+      if let point = mesh.voxel(at: position, series: series) { onPick(point, false) }
+    }
+    c.pickOverlay = { [onPick] point in onPick(point, true) }
     let changed = c.meshID != mesh.id
     if changed {
       let positions = SCNGeometrySource(
@@ -155,6 +173,39 @@ private struct SurfaceCanvas: NSViewRepresentable {
       c.surface = node
       c.camera = camera
     }
+    if changed || c.selectedID != selection?.id {
+      c.selectedID = selection?.id
+      c.targets = ((selection?.samples ?? []) + (selection?.path ?? [])).map {
+        ($0, $0.mm(series.spacing) - mesh.gridOffset)
+      }
+      c.overlay?.removeFromParentNode()
+      c.surface?.opacity = selection == nil ? 1 : 0.22
+      if let selection, let node = c.surface {
+        let overlay = SCNNode()
+        let color: NSColor = selection.shape == .rounded ? .systemOrange : .systemCyan
+        let samples = selection.samples.map { $0.mm(series.spacing) - mesh.gridOffset }
+        let dots = Self.primitive(samples, lines: false, color: color)
+        overlay.addChildNode(dots)
+        if selection.path.count > 1 {
+          let path = selection.path.map { $0.mm(series.spacing) - mesh.gridOffset }
+          overlay.addChildNode(Self.primitive(path, lines: true, color: .yellow))
+        }
+        node.parent?.addChildNode(overlay)
+        c.overlay = overlay
+      }
+    }
+    if changed || c.location != marker {
+      c.location = marker
+      c.pin?.removeFromParentNode()
+      if let marker {
+        let pin = SCNNode(geometry: SCNSphere(radius: CGFloat(mesh.radius) * 0.012))
+        pin.geometry?.firstMaterial = Self.material(.systemPink)
+        pin.simdPosition = marker.mm(series.spacing) - mesh.gridOffset
+        pin.renderingOrder = 102
+        view.scene?.rootNode.addChildNode(pin)
+        c.pin = pin
+      }
+    }
     c.surface?.geometry?.firstMaterial?.fillMode = wireframe ? .lines : .fill
     if changed || c.orientation != orientation || c.reset != reset {
       view.defaultCameraController.stopInertia()
@@ -178,7 +229,74 @@ private struct SurfaceCanvas: NSViewRepresentable {
       c.reset = reset
     }
   }
-  final class Coordinator {
+  private static func material(_ color: NSColor) -> SCNMaterial {
+    let material = SCNMaterial()
+    material.lightingModel = .constant
+    material.diffuse.contents = color
+    material.readsFromDepthBuffer = false
+    material.writesToDepthBuffer = false
+    return material
+  }
+  private static func primitive(_ points: [SIMD3<Float>], lines: Bool, color: NSColor) -> SCNNode {
+    let vertices = points.map { SCNVector3($0.x, $0.y, $0.z) }
+    let source = SCNGeometrySource(vertices: vertices)
+    let ids: [Int32] =
+      lines
+      ? (1..<vertices.count).flatMap { [Int32($0 - 1), Int32($0)] }
+      : vertices.indices.map { Int32($0) }
+    let elements = SCNGeometryElement(indices: ids, primitiveType: lines ? .line : .point)
+    if !lines {
+      elements.pointSize = 2.2
+      elements.minimumPointScreenSpaceRadius = 1.6
+      elements.maximumPointScreenSpaceRadius = 4
+    }
+    let shape = SCNGeometry(sources: [source], elements: [elements])
+    shape.materials = [material(color)]
+    let node = SCNNode(geometry: shape)
+    node.renderingOrder = lines ? 101 : 100
+    return node
+  }
+  @MainActor final class Coordinator: NSObject {
+    var pickAction: ((SIMD3<Float>) -> Void)?
+    var pickOverlay: ((GridPoint) -> Void)?
+    var targets: [(GridPoint, SIMD3<Float>)] = []
+    var selectedID: Int?
+    var location: GridPoint?
+    weak var pin: SCNNode?
+    weak var overlay: SCNNode?
+    @objc func pick(_ sender: NSClickGestureRecognizer) {
+      guard let scene = sender.view as? SCNView else { return }
+      let click = sender.location(in: scene)
+      // The highlighted points draw through the contextual surface. Pick visible
+      // overlays first, breaking equal screen distances by depth.
+      var closest: GridPoint?
+      var best: CGFloat = 36
+      var depth: CGFloat = 1
+      for (point, v) in targets {
+        let screen = scene.projectPoint(SCNVector3(v.x, v.y, v.z))
+        let dx = screen.x - click.x
+        let dy = screen.y - click.y
+        let distance = dx * dx + dy * dy
+        if screen.z >= 0 && screen.z <= 1
+          && (distance < best || (distance == best && screen.z < depth))
+        {
+          closest = point
+          best = distance
+          depth = screen.z
+        }
+      }
+      if let closest {
+        pickOverlay?(closest)
+        return
+      }
+      guard
+        let hit = scene.hitTest(
+          sender.location(in: scene), options: [.searchMode: SCNHitTestSearchMode.all.rawValue]
+        ).first(where: { $0.node === surface })
+      else { return }
+      let v = hit.localCoordinates
+      pickAction?(SIMD3(Float(v.x), Float(v.y), Float(v.z)))
+    }
     var meshID: UUID?
     var surface: SCNNode?
     var camera: SCNNode?

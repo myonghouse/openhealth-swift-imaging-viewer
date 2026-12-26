@@ -89,6 +89,7 @@ extension Annotation {
 }
 
 @MainActor @Observable final class Studio {
+  let finder = FinderState()
   var study: Study?
   var seriesIndex = 0
   var series: Series? { study?.catalog.series[seriesIndex] }
@@ -233,6 +234,7 @@ extension Annotation {
         seriesUID: s.portable ? s.reference : study.id.uuidString + "-\(n)", dimensions: s.dims,
         spacing: s.calibrated ? s.spacing : nil)
     }
+    finder.reset(s, sample: sample)
     fps = min(60, max(1, s.fps ?? 12))
     layout = s.stack ? .grid : .single
     reset()
@@ -260,6 +262,7 @@ extension Annotation {
     invalidateProbe()
     playing = false
     layout = next
+    if next == .surface && inspector != 3 { inspector = 0 }
     if next == .single && active.projection { active = .axial }
     if next == .grid || next == .compare { active = .axial }
     tool = .locate
@@ -295,6 +298,31 @@ extension Annotation {
     probe = nil
     probePath = []
     probing?.cancel()
+    picking?.cancel()
+  }
+  @ObservationIgnored var picking: Task<Void, Never>?
+  func pick(_ plane: Plane, u: Double, v: Double) {
+    guard let study, plane.projection, !maskUnavailable else { return }
+    let n = seriesIndex
+    let d = display
+    let version = maskVersion
+    let source = layout
+    let mask = display.segment ? store?.maskSnapshot() : nil
+    picking?.cancel()
+    picking = Task {
+      do {
+        let point = try await study.pick(n, plane: plane, u: u, v: v, display: d, mask: mask)
+        guard !Task.isCancelled, self.study?.id == study.id, seriesIndex == n, d == display,
+          version == maskVersion, source == layout
+        else { return }
+        if let point {
+          finder.selected = nil
+          center(point, jump: true)
+        }
+      } catch {
+        if !Task.isCancelled { message = tr("Could not locate the voxel.", "위치를 찾을 수 없습니다.") }
+      }
+    }
   }
   func read(_ points: [CGPoint], plane: Plane) {
     invalidateProbe()

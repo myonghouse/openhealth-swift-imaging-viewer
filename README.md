@@ -18,6 +18,20 @@ Open files or a folder with **⌘O**, or drag them into the window. The viewer s
 - Use the probe for a pixel value or drag a circular ROI for mean, standard deviation and count. Distance and area use pixel units when calibration is unavailable.
 - Choose **Surface** to orbit a threshold or mask surface, inspect its wireframe and export a binary STL. The surface uses the local volume grid.
 
+## Inspect CT and MR structures in 3D
+
+Select a grayscale CT or MR stack with spatial geometry. Open **Find in 3D**, set the intensity range and choose **Find shapes**. Only the sample stacks have preset search ranges. Other studies start from the display window. MR intensities are sequence dependent.
+
+Choose a result to see its source voxels on a translucent 3D surface. Cyan highlights an elongated component and orange highlights a rounded component. The yellow line follows adjacent voxels through an elongated object. It is an approximate route, not a vessel centerline or a full branch tree. Scrub along the path or click the overlay to locate a point in all three MPR planes. **Add axial marker** saves a reference in the current editing session. Use **Save edits** to keep it.
+
+With the crosshair tool, click a volume projection to select its first threshold hit, or a MIP to select the peak sample. Surface picking maps the displayed triangle back to the nearest source voxel. All coordinates use the source grid. The interface counts from one. The library uses zero-based coordinates.
+
+![Linked planes on the synthetic CT sample](docs/structure-review.png)
+
+[View a synthetic MR angiography example](docs/mra-review.png)
+
+The search uses six-connected regions and physical-coordinate moments. It examines components of 12 to 200,000 voxels and lists up to 24 shape matches by volume. The displayed spans are axis-aligned bounds. The volume measures thresholded voxels. Nearby structures can merge, and an object can split across the threshold. The search is a geometric review aid. It cannot identify anatomy, diagnose nodules, exclude disease or replace clinical assessment. See the [review checks](docs/review.md).
+
 ## Edit without replacing source images
 
 Draw axial lines, three-point angles, boxes, labels, freehand paths or mask strokes. Undo and redo are per series. **⌘S** saves a separate `.ohmarks` JSON file. Reopen the original series and use **Load edits** to restore it. The importer checks the ordered series fingerprint and grid geometry. Series without stable identifiers support session-only editing.

@@ -92,18 +92,32 @@ struct Thumbnail: View {
       }
   }
 }
+private struct MeshRequest: Equatable {
+  let study: UUID
+  let n, mask: Int
+  let threshold, upper: Double
+  let segmented: Bool
+}
 struct SurfacePanel: View {
   @Bindable var m: Studio
   let study: Study
   @State private var failed = false
   var body: some View {
-    let request = RenderKey(
-      study: study.id, n: m.seriesIndex, index: 0, mask: m.maskVersion, plane: .volume,
-      display: m.display)
+    let request = MeshRequest(
+      study: study.id, n: m.seriesIndex, mask: m.maskVersion, threshold: m.display.threshold,
+      upper: m.display.upper, segmented: m.display.segment)
+    let settings = m.display
     ZStack {
       Color.black
-      if let data = m.mesh {
-        SurfaceView(data: data)
+      if m.maskUnavailable {
+        Text(tr("Waiting for mask", "마스크 대기 중"))
+      } else if let data = m.mesh, let series = m.series {
+        SurfaceView(
+          data: data, series: series, selection: m.finder.selected, marker: m.finder.point
+        ) { p, overlay in
+          if !overlay { m.finder.selected = nil }
+          m.center(p, jump: true)
+        }
       } else if failed {
         Text(tr("No surface. Adjust the threshold or mask.", "표면이 없습니다. 임계값이나 마스크를 변경하세요."))
       } else {
@@ -112,10 +126,11 @@ struct SurfacePanel: View {
     }.task(id: request) {
       m.mesh = nil
       failed = false
+      guard !m.maskUnavailable else { return }
       do {
         try await Task.sleep(for: .milliseconds(200))
         let data = try await study.surface(
-          request.n, display: request.display, stride: request.display.segment ? 1 : 2)
+          request.n, display: settings, stride: settings.segment ? 1 : 2)
         try Task.checkCancellation()
         m.mesh = data
       } catch { if !Task.isCancelled { failed = true } }

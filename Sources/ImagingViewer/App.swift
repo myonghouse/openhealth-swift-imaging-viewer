@@ -63,6 +63,20 @@ extension Color {
   #if DEBUG
     func preview(_ m: Studio) async {
       for _ in 0..<220 where m.study == nil { try? await Task.sleep(for: .milliseconds(50)) }
+      if CommandLine.arguments.contains("--find") {
+        if CommandLine.arguments.contains("--mra") { m.select(3) }
+        m.finder.search(in: m)
+        for _ in 0..<420 where m.finder.busy { try? await Task.sleep(for: .milliseconds(50)) }
+        let rounded = CommandLine.arguments.contains("--rounded")
+        if let item = m.finder.report?.items.first(where: {
+          $0.shape == (rounded ? .rounded : .tubular)
+        }) {
+          m.inspect(item)
+          if CommandLine.arguments.contains("--slices") { m.center(item.anchor, jump: true) }
+        } else {
+          exit(7)
+        }
+      }
       if CommandLine.arguments.contains("--surface") { m.setLayout(.surface) }
       if CommandLine.arguments.contains("--edit") {
         m.choose(.line)
@@ -75,7 +89,7 @@ extension Color {
         let v = NSApp.windows.first(where: { $0.title == "OpenHealth Imaging" })?.contentView,
         let b = v.bitmapImageRepForCachingDisplay(in: v.bounds)
       else { exit(2) }
-      if CommandLine.arguments.contains("--surface") {
+      if m.layout == .surface {
         func scene(_ a: NSView) -> SCNView? {
           if let scn = a as? SCNView { return scn }
           for child in a.subviews { if let r = scene(child) { return r } }
@@ -120,7 +134,7 @@ struct Workspace: View {
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
           if m.showRight {
             Divider()
-            Inspector(m: m, s: s).frame(width: 238)
+            Inspector(m: m, s: s).frame(width: 266)
           }
         }
       } else {
@@ -225,6 +239,14 @@ struct Workspace: View {
       icon("arrow.uturn.forward", tr("Redo", "다시 실행")) { m.change { $0.redo() } }
         .disabled(!m.canRedo)
       Spacer()
+      if m.series?.stack == true {
+        Button {
+          m.inspector = 3
+          m.showRight = true
+        } label: {
+          Label(tr("Find in 3D", "3D 탐색"), systemImage: "viewfinder.circle")
+        }.controlSize(.small)
+      }
       if m.dirty.count > 0 {
         Text("● \(m.dirty.count) " + tr("unsaved", "미저장")).font(.caption).foregroundStyle(.orange)
       }
@@ -287,7 +309,8 @@ struct Workspace: View {
       }
       if m.currentPlane.projection {
         Spacer()
-        Text(tr("Drag to rotate", "드래그하여 회전")).foregroundStyle(.secondary)
+        Text(tr("Click for MPR · drag to rotate", "클릭하여 단면 이동 · 드래그로 회전")).foregroundStyle(
+          .secondary)
         Spacer()
       } else {
         icon(m.playing ? "pause.fill" : "play.fill", "Cine") { m.playing.toggle() }.disabled(

@@ -10,11 +10,20 @@ struct Inspector: View {
         Text(tr("Display", "디스플레이")).tag(0)
         Text(tr("Edits", "편집")).tag(1)
         Text(tr("Tags", "태그")).tag(2)
+        Text(tr("Find", "탐색")).tag(3)
       }.labelsHidden().pickerStyle(.segmented).padding(12)
       Divider()
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
-          if m.inspector == 0 { display } else if m.inspector == 1 { edits } else { tags }
+          if m.inspector == 0 {
+            display
+          } else if m.inspector == 1 {
+            edits
+          } else if m.inspector == 3 {
+            FindPanel(m: m, finder: m.finder, s: s)
+          } else {
+            tags
+          }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
       }
     }.background(Color.panel).font(.system(size: 12))

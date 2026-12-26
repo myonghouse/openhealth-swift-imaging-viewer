@@ -272,6 +272,7 @@ struct Viewport: View {
         m.display.width = max(1, startDisplay.width + d.width * k)
         m.display.center = startDisplay.center - d.height * k
       } else if p.projection {
+        guard hypot(d.width, d.height) > 3 else { return }
         m.display.yaw = (startDisplay.yaw + d.width * 0.65).truncatingRemainder(dividingBy: 360)
         m.display.pitch = max(-89, min(89, startDisplay.pitch - d.height * 0.5))
       } else if m.tool == .locate {
@@ -279,8 +280,16 @@ struct Viewport: View {
       } else if path.count < 4096 && path.last != pt {
         path.append(pt)
       }
-    }.onEnded { _ in
+    }.onEnded { e in
       defer { path = [] }
+      if p.projection, m.tool == .locate, shown == key, !failed,
+        hypot(e.translation.width, e.translation.height) <= 3, map.rect.contains(e.location)
+      {
+        m.pick(
+          p, u: (e.location.x - map.rect.minX) / map.rect.width,
+          v: (e.location.y - map.rect.minY) / map.rect.height)
+        return
+      }
       guard !path.isEmpty, !p.projection, !failed, shown == key else { return }
       if m.tool == .probe, let a = path.first, let b = path.last {
         m.read(a == b ? [a] : [a, b], plane: p)
