@@ -1,0 +1,13 @@
+.build/
+.swiftpm/
+dist/
+.DS_Store
+*.dcm
+*.dicom
+*.ohmarks
+*.stl
+.env*
+*.p12
+*.pem
+*.mobileprovision
+preview.png

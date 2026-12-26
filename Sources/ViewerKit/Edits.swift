@@ -1,0 +1,318 @@
+import Foundation
+
+public enum EditError: Error, Equatable {
+  case invalidDocument, wrongSeries, invalidGeometry, limitExceeded
+}
+
+/// Image coordinates are zero-based voxels in the axial plane.
+public struct EditPoint: Codable, Equatable, Sendable {
+  public var x: Double
+  public var y: Double
+  public init(x: Double, y: Double) {
+    self.x = x
+    self.y = y
+  }
+}
+
+public enum AnnotationKind: String, Codable, CaseIterable, Sendable {
+  case line, box, angle, label, freehand
+}
+
+public struct Annotation: Codable, Equatable, Identifiable, Sendable {
+  public var id: UUID
+  public var kind: AnnotationKind
+  public var slice: Int
+  public var points: [EditPoint]
+  public var label: String
+  public init(
+    id: UUID = UUID(), kind: AnnotationKind, slice: Int, points: [EditPoint], label: String = ""
+  ) {
+    self.id = id
+    self.kind = kind
+    self.slice = slice
+    self.points = points
+    self.label = label
+  }
+}
+
+public struct BrushStroke: Codable, Equatable, Sendable {
+  public var slice: Int
+  public var points: [EditPoint]
+  /// Radius in axial voxels. Erasing writes zero to the mask.
+  public var radius: Double
+  public var erase: Bool
+  public init(slice: Int, points: [EditPoint], radius: Double, erase: Bool = false) {
+    self.slice = slice
+    self.points = points
+    self.radius = radius
+    self.erase = erase
+  }
+}
+
+public struct EditDocument: Codable, Equatable, Sendable {
+  public var version: Int = 1
+  public var seriesUID: String
+  public var dimensions: [Int]
+  /// Voxel spacing in millimetres. Nil preserves pixel measurements.
+  public var spacing: [Double]?
+  public var annotations: [Annotation]
+  public var strokes: [BrushStroke]
+  public init(
+    seriesUID: String, dimensions: [Int], spacing: [Double]? = nil,
+    annotations: [Annotation] = [], strokes: [BrushStroke] = []
+  ) {
+    self.seriesUID = seriesUID
+    self.dimensions = dimensions
+    self.spacing = spacing
+    self.annotations = annotations
+    self.strokes = strokes
+  }
+}
+
+public enum Geometry {
+  private static func scaled(_ point: EditPoint, _ spacing: [Double]?) -> EditPoint {
+    guard let spacing, spacing.count >= 2, spacing[0].isFinite, spacing[1].isFinite,
+      spacing[0] > 0, spacing[1] > 0
+    else { return point }
+    return EditPoint(x: point.x * spacing[0], y: point.y * spacing[1])
+  }
+  public static func distance(_ a: EditPoint, _ b: EditPoint, spacing: [Double]? = nil) -> Double {
+    let a = scaled(a, spacing)
+    let b = scaled(b, spacing)
+    return hypot(b.x - a.x, b.y - a.y)
+  }
+  public static func boxArea(_ a: EditPoint, _ b: EditPoint, spacing: [Double]? = nil) -> Double {
+    let a = scaled(a, spacing)
+    let b = scaled(b, spacing)
+    return abs((b.x - a.x) * (b.y - a.y))
+  }
+  /// The second point is the angle vertex. A zero-length arm has no angle.
+  public static func angle(
+    _ a: EditPoint, _ vertex: EditPoint, _ b: EditPoint,
+    spacing: [Double]? = nil
+  ) -> Double? {
+    let a = scaled(a, spacing)
+    let v = scaled(vertex, spacing)
+    let b = scaled(b, spacing)
+    let u = EditPoint(x: a.x - v.x, y: a.y - v.y)
+    let w = EditPoint(x: b.x - v.x, y: b.y - v.y)
+    let denominator = hypot(u.x, u.y) * hypot(w.x, w.y)
+    guard denominator > 0, denominator.isFinite else { return nil }
+    return acos(max(-1, min(1, (u.x * w.x + u.y * w.y) / denominator))) * 180 / .pi
+  }
+  public static func pathLength(_ points: [EditPoint], spacing: [Double]? = nil) -> Double {
+    zip(points, points.dropFirst()).reduce(0) { $0 + distance($1.0, $1.1, spacing: spacing) }
+  }
+}
+
+/// Stores sidecar edits only. Original image bytes are never changed.
+@MainActor public final class EditStore {
+  public private(set) var document: EditDocument
+  public var canUndo: Bool { !past.isEmpty }
+  public var canRedo: Bool { !future.isEmpty }
+  private enum Change {
+    case insert(Annotation, Int)
+    case remove(Annotation, Int)
+    case paint(BrushStroke, [Int])
+  }
+  private var past: [Change] = []
+  private var future: [Change] = []
+  private var masks: [Int: Data] = [:]
+  private var historyCells = 0
+  private static let maxFile = 16 * 1024 * 1024
+  private static let maxMask = 64 * 1024 * 1024
+  private static let maxHistoryCells = 2 * 1024 * 1024
+
+  public init(document: EditDocument) throws {
+    try Self.validate(document)
+    self.document = document
+    var work = 0
+    for stroke in document.strokes {
+      let cells = try Self.raster(stroke, document.dimensions, work: &work, limit: 32 * 1024 * 1024)
+      try apply(stroke, cells: cells)
+    }
+  }
+  public convenience init(seriesUID: String, dimensions: [Int], spacing: [Double]? = nil) throws {
+    try self.init(
+      document: EditDocument(seriesUID: seriesUID, dimensions: dimensions, spacing: spacing))
+  }
+  public func add(_ annotation: Annotation) throws {
+    try Self.validate(annotation, document.dimensions)
+    guard document.annotations.count < 10000,
+      !document.annotations.contains(where: { $0.id == annotation.id })
+    else { throw EditError.limitExceeded }
+    let index = document.annotations.count
+    document.annotations.append(annotation)
+    remember(.insert(annotation, index))
+  }
+  public func remove(_ id: UUID) {
+    guard let i = document.annotations.firstIndex(where: { $0.id == id }) else { return }
+    let value = document.annotations.remove(at: i)
+    remember(.remove(value, i))
+  }
+  public func paint(_ stroke: BrushStroke) throws {
+    try Self.validate(stroke, document.dimensions)
+    guard document.strokes.count < 10000 else { throw EditError.limitExceeded }
+    var work = 0
+    let touched = try Self.raster(stroke, document.dimensions, work: &work, limit: 4 * 1024 * 1024)
+    let old = masks[stroke.slice]
+    let desired: UInt8 = stroke.erase ? 0 : 1
+    let changed = touched.filter { (old?[$0] ?? 0) != desired }
+    try apply(stroke, cells: changed)
+    document.strokes.append(stroke)
+    remember(.paint(stroke, changed))
+  }
+  public func undo() {
+    guard let change = past.popLast() else { return }
+    switch change {
+    case .insert(_, let i): document.annotations.remove(at: i)
+    case .remove(let a, let i): document.annotations.insert(a, at: i)
+    case .paint(let s, let cells):
+      set(slice: s.slice, cells: cells, value: s.erase ? 1 : 0)
+      document.strokes.removeLast()
+    }
+    future.append(change)
+  }
+  public func redo() {
+    guard let change = future.popLast() else { return }
+    switch change {
+    case .insert(let a, let i): document.annotations.insert(a, at: i)
+    case .remove(_, let i): document.annotations.remove(at: i)
+    case .paint(let s, let cells):
+      set(slice: s.slice, cells: cells, value: s.erase ? 0 : 1)
+      document.strokes.append(s)
+    }
+    past.append(change)
+  }
+  /// Axial z-major, then y, then x. Each voxel is a single 0 or 1 byte.
+  public func maskData() -> Data {
+    let count = document.dimensions.reduce(1, *)
+    var result = Data(count: count)
+    let sliceCount = document.dimensions[0] * document.dimensions[1]
+    for (slice, data) in masks {
+      result.replaceSubrange((slice * sliceCount)..<((slice + 1) * sliceCount), with: data)
+    }
+    return result
+  }
+  public func maskSlice(_ slice: Int) -> Data? { masks[slice] }
+  public func encoded() throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let data = try encoder.encode(document)
+    guard data.count <= Self.maxFile else { throw EditError.limitExceeded }
+    return data
+  }
+  /// Validation and replay finish before the existing document is replaced.
+  public func load(_ data: Data, expectedSeriesUID: String) throws {
+    guard data.count <= Self.maxFile else { throw EditError.limitExceeded }
+    let incoming = try JSONDecoder().decode(EditDocument.self, from: data)
+    guard incoming.seriesUID == expectedSeriesUID else { throw EditError.wrongSeries }
+    guard incoming.dimensions == document.dimensions, incoming.spacing == document.spacing else {
+      throw EditError.invalidDocument
+    }
+    let rebuilt = try EditStore(document: incoming)
+    document = rebuilt.document
+    masks = rebuilt.masks
+    past.removeAll()
+    future.removeAll()
+    historyCells = 0
+  }
+  private func remember(_ change: Change) {
+    future.removeAll()
+    past.append(change)
+    historyCells = past.reduce(0) { result, value in
+      if case .paint(_, let cells) = value { return result + cells.count }
+      return result
+    }
+    while past.count > 100 || historyCells > Self.maxHistoryCells {
+      if case .paint(_, let cells) = past.removeFirst() { historyCells -= cells.count }
+    }
+  }
+  private func apply(_ stroke: BrushStroke, cells: [Int]) throws {
+    let size = document.dimensions[0] * document.dimensions[1]
+    if masks[stroke.slice] == nil && !cells.isEmpty {
+      guard (masks.count + 1) * size <= Self.maxMask else { throw EditError.limitExceeded }
+      masks[stroke.slice] = Data(count: size)
+    }
+    set(slice: stroke.slice, cells: cells, value: stroke.erase ? 0 : 1)
+  }
+  private func set(slice: Int, cells: [Int], value: UInt8) {
+    guard !cells.isEmpty else { return }
+    // Remove the buffer from the dictionary while mutating to preserve unique storage.
+    var data =
+      masks.removeValue(forKey: slice)
+      ?? Data(count: document.dimensions[0] * document.dimensions[1])
+    for cell in cells { data[cell] = value }
+    masks[slice] = data
+  }
+  private static func validate(_ d: EditDocument) throws {
+    guard d.version == 1, !d.seriesUID.isEmpty, d.seriesUID.utf8.count <= 256,
+      d.dimensions.count == 3, d.dimensions.allSatisfy({ (1...8192).contains($0) }),
+      d.dimensions[0] <= 4096, d.dimensions[1] <= 4096,
+      d.dimensions.reduce(1, *) <= 128 * 1024 * 1024,
+      d.annotations.count <= 10000, d.strokes.count <= 10000,
+      Set(d.annotations.map(\.id)).count == d.annotations.count
+    else { throw EditError.invalidDocument }
+    if let spacing = d.spacing {
+      guard spacing.count == 3, spacing.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 10000 }) else {
+        throw EditError.invalidDocument
+      }
+    }
+    for a in d.annotations { try validate(a, d.dimensions) }
+    for s in d.strokes { try validate(s, d.dimensions) }
+  }
+  private static func validate(_ a: Annotation, _ dims: [Int]) throws {
+    let validCount: Bool
+    switch a.kind {
+    case .line, .box: validCount = a.points.count == 2
+    case .angle: validCount = a.points.count == 3
+    case .label: validCount = a.points.count == 1
+    case .freehand: validCount = (2...4096).contains(a.points.count)
+    }
+    guard validCount, (0..<dims[2]).contains(a.slice), a.label.utf8.count <= 2048,
+      a.points.allSatisfy({
+        $0.x.isFinite && $0.y.isFinite && $0.x >= 0 && $0.y >= 0 && $0.x < Double(dims[0])
+          && $0.y < Double(dims[1])
+      })
+    else { throw EditError.invalidGeometry }
+  }
+  private static func validate(_ s: BrushStroke, _ dims: [Int]) throws {
+    guard (0..<dims[2]).contains(s.slice), (1...4096).contains(s.points.count),
+      s.radius.isFinite, s.radius >= 0.5, s.radius <= 128,
+      s.points.allSatisfy({
+        $0.x.isFinite && $0.y.isFinite && abs($0.x) <= Double(dims[0]) * 2
+          && abs($0.y) <= Double(dims[1]) * 2
+      })
+    else {
+      throw EditError.invalidGeometry
+    }
+  }
+  private static func raster(_ s: BrushStroke, _ dims: [Int], work: inout Int, limit: Int) throws
+    -> [Int]
+  {
+    var result = Set<Int>()
+    func disk(_ p: EditPoint) throws {
+      let x0 = max(0, Int(ceil(p.x - s.radius)))
+      let x1 = min(dims[0] - 1, Int(floor(p.x + s.radius)))
+      let y0 = max(0, Int(ceil(p.y - s.radius)))
+      let y1 = min(dims[1] - 1, Int(floor(p.y + s.radius)))
+      guard x0 <= x1, y0 <= y1 else { return }
+      work += (x1 - x0 + 1) * (y1 - y0 + 1)
+      guard work <= limit else { throw EditError.limitExceeded }
+      for y in y0...y1 {
+        for x in x0...x1 {
+          if hypot(Double(x) - p.x, Double(y) - p.y) <= s.radius { result.insert(y * dims[0] + x) }
+        }
+      }
+    }
+    try disk(s.points[0])
+    for (a, b) in zip(s.points, s.points.dropFirst()) {
+      let steps = max(1, Int(ceil(hypot(b.x - a.x, b.y - a.y) / max(0.5, s.radius * 0.5))))
+      for i in 1...steps {
+        let t = Double(i) / Double(steps)
+        try disk(EditPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+      }
+    }
+    return Array(result)
+  }
+}

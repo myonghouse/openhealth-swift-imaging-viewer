@@ -1,0 +1,211 @@
+import CoreGraphics
+import Foundation
+import OpenHealthImaging
+
+public enum ViewerError: Error { case limit, invalid, empty, geometry }
+public enum Plane: String, CaseIterable, Sendable {
+  case axial, coronal, sagittal, volume, mip
+  public var axes: [Int] {
+    switch self {
+    case .coronal: return [0, 2, 1]
+    case .sagittal: return [1, 2, 0]
+    default: return [0, 1, 2]
+    }
+  }
+  public var projection: Bool { self == .volume || self == .mip }
+  public func point(_ xyz: [Int], dims: [Int]) -> CGPoint {
+    CGPoint(x: xyz[axes[0]], y: axes[1] == 2 ? dims[2] - 1 - xyz[2] : xyz[1])
+  }
+  public func locate(_ xy: CGPoint, in xyz: [Int], dims: [Int]) -> [Int] {
+    var v = xyz
+    v[axes[0]] = max(0, min(dims[axes[0]] - 1, Int(xy.x.rounded())))
+    let y = max(0, min(dims[axes[1]] - 1, Int(xy.y.rounded())))
+    v[axes[1]] = axes[1] == 2 ? dims[2] - 1 - y : y
+    return v
+  }
+}
+public struct Series: Decodable, Sendable {
+  public let label, modality, reference: String
+  public let dims: [Int], spacing, window: [Double], axes: [[String]]
+  public let tags: [String: String], stack, calibrated, video, portable, color, cine: Bool
+  public let subject: Int?
+  public let unit, date: String?
+  public let fps: Double?, peers: [Int], windows: [[Double]]
+  public var middle: [Int] { dims.map { $0 / 2 } }
+  public func aspect(_ plane: Plane) -> Double {
+    if plane.projection { return 1 }
+    let a = plane.axes
+    return Double(dims[a[0]]) / Double(dims[a[1]])
+      * (calibrated || stack ? spacing[a[0]] / spacing[a[1]] : 1)
+  }
+}
+public struct Catalog: Decodable, Sendable {
+  public let series: [Series], skipped: Int
+}
+public struct Display: Equatable, Sendable {
+  public var center = 40.0, width = 400.0, threshold = 240.0, upper = 4095.0, yaw = 18.0,
+    pitch = 10.0, opacity = 0.81
+  public var invert = false, hot = false, segment = false
+  public var slab = 0, projection = "max", sharpen = 0.0
+  public var size = 420, peer: Int?, blend = 0.5, ceiling = 8.0
+  public init() {}
+}
+public struct AutoWindow: Decodable, Sendable { public let center, width: Double }
+public struct Probe: Decodable, Sendable {
+  public let value: Double
+  public let roi: Stats?
+  public struct Stats: Decodable, Sendable { public let count: Int, mean, sd, min, max: Double }
+}
+public struct Frame: Sendable {
+  public let image: CGImage
+  public let pixels: Data
+  public let index: Int
+  public init(_ data: Data, width: Int, height: Int, index: Int) throws {
+    guard width > 0, height > 0, width <= 32768, height <= 32768, data.count == width * height * 4,
+      let provider = CGDataProvider(data: data as CFData),
+      let cg = CGImage(
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
+        decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    else { throw ViewerError.invalid }
+    self.index = index
+    image = cg
+    pixels = data
+  }
+}
+
+public struct Study: Sendable {
+  public let catalog: Catalog
+  private let session: ImagingSession
+  public let id = UUID()
+  private let sources: Set<URL>
+  public func isSource(_ url: URL) -> Bool {
+    sources.contains(url.resolvingSymlinksInPath().standardizedFileURL)
+  }
+  private init(_ session: ImagingSession, data: Data, files: Set<URL> = []) throws {
+    sources = Set(files.map { $0.resolvingSymlinksInPath().standardizedFileURL })
+    self.session = session
+    catalog = try JSONDecoder().decode(Catalog.self, from: data)
+    guard !catalog.series.isEmpty else { throw ViewerError.empty }
+    for s in catalog.series {
+      guard s.dims.count == 3, s.dims.allSatisfy({ $0 > 0 }), s.spacing.count == 3,
+        s.spacing.allSatisfy({ $0 > 0 && $0.isFinite }), s.window.count == 2, s.axes.count == 3,
+        s.axes.allSatisfy({ $0.count == 2 })
+      else { throw ViewerError.geometry }
+    }
+  }
+  public static func samples(modalities: Bool = false) async throws -> Study {
+    let session = try ImagingSession()
+    let data = try await session.execute(modalities ? #"{"op":"modalities"}"# : #"{"op":"demo"}"#)
+    return try Study(session, data: data)
+  }
+  public static func open(_ roots: [URL], progress: @Sendable (Int, Int) -> Void = { _, _ in })
+    async throws -> Study
+  {
+    let manager = FileManager.default
+    var files = Set<URL>()
+    let keys: Set<URLResourceKey> = [
+      .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey,
+    ]
+    func append(_ url: URL) throws {
+      guard url.pathExtension.lowercased() != "ohmarks" else { return }
+      let meta = try url.resourceValues(forKeys: keys)
+      guard meta.isSymbolicLink != true, meta.isRegularFile == true else { return }
+      guard files.count < 4096, (meta.fileSize ?? 0) <= 512 * 1024 * 1024 else {
+        throw ViewerError.limit
+      }
+      files.insert(url.standardizedFileURL)
+    }
+    for root in roots {
+      let meta = try root.resourceValues(forKeys: keys)
+      if meta.isDirectory == true {
+        var readFailure: Error?
+        guard
+          let list = manager.enumerator(
+            at: root, includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            errorHandler: { _, e in
+              readFailure = e
+              return false
+            })
+        else { throw ViewerError.invalid }
+        while let url = list.nextObject() as? URL {
+          try Task.checkCancellation()
+          try append(url)
+        }
+        if let readFailure { throw readFailure }
+      } else {
+        try append(root)
+      }
+    }
+    guard !files.isEmpty else { throw ViewerError.empty }
+    let session = try ImagingSession()
+    let list = files.sorted { $0.path < $1.path }
+    for (i, url) in list.enumerated() {
+      try Task.checkCancellation()
+      let data = try Data(contentsOf: url, options: .mappedIfSafe)
+      guard data.count <= 512 * 1024 * 1024 else { throw ViewerError.limit }
+      _ = try await session.execute(#"{"op":"add"}"#, bytes: data)
+      if i % 8 == 0 || i + 1 == list.count { progress(i + 1, list.count) }
+    }
+    try Task.checkCancellation()
+    return try Study(session, data: await session.execute(#"{"op":"catalog"}"#), files: files)
+  }
+  private func run(_ body: [String: Any]) async throws -> Data {
+    try Task.checkCancellation()
+    let command = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+    let result = try await session.execute(command)
+    try Task.checkCancellation()
+    return result
+  }
+  public func render(_ n: Int, plane: Plane, index: Int, display d: Display) async throws -> Frame {
+    guard catalog.series.indices.contains(n) else { throw ViewerError.invalid }
+    let s = catalog.series[n]
+    let axes = plane.axes
+    var c: [String: Any] = [
+      "op": "render", "series": n, "plane": plane.rawValue, "index": index, "center": d.center,
+      "width": d.width, "invert": d.invert, "size": d.size, "yaw": d.yaw, "pitch": d.pitch,
+      "opacity": d.opacity, "threshold": d.threshold, "upper": d.upper, "segmented": d.segment,
+    ]
+    if plane == .mip { c["hot"] = d.hot }
+    if !plane.projection && !d.segment && !s.color {
+      c["hot"] = d.hot
+      c["sharpen"] = d.sharpen
+      c["radius"] = d.slab
+      c["projection"] = d.projection
+      if let peer = d.peer {
+        c["peer"] = peer
+        c["floor"] = 0
+        c["ceiling"] = d.ceiling
+        c["blend"] = d.blend
+      }
+    }
+    return try Frame(
+      await run(c), width: plane.projection ? d.size : s.dims[axes[0]],
+      height: plane.projection ? d.size : s.dims[axes[1]], index: index)
+  }
+  public func autoWindow(_ series: Int, index: Int) async throws -> AutoWindow {
+    try JSONDecoder().decode(
+      AutoWindow.self, from: await run(["op": "auto_window", "series": series, "index": index]))
+  }
+  public func probe(_ series: Int, plane: Plane, index: Int, points: [CGPoint]) async throws
+    -> Probe
+  {
+    try JSONDecoder().decode(
+      Probe.self,
+      from: await run([
+        "op": "measure", "series": series, "plane": plane.rawValue, "index": index,
+        "points": points.map { [$0.x, $0.y] }, "mode": "circle",
+      ]))
+  }
+  public func mask(_ data: Data, series: Int) async throws {
+    try await session.setSegmentation(data, series: series)
+  }
+  public func surface(_ series: Int, display d: Display, stride: Int = 2) async throws -> Data {
+    try await run([
+      "op": "stl", "series": series, "threshold": d.threshold, "upper": d.upper, "smooth": 2,
+      "stride": stride, "segmented": d.segment,
+    ])
+  }
+}
