@@ -1,11 +1,54 @@
 import SwiftUI
 import ViewerKit
 
+extension Display {
+  func renderParameters(for plane: Plane, comparison: Bool = false) -> Display {
+    var params = self
+    let defaults = Display()
+    if comparison {
+      params.segment = false
+      params.peer = nil
+    }
+    if !plane.projection {
+      params.yaw = defaults.yaw
+      params.pitch = defaults.pitch
+      params.threshold = defaults.threshold
+      params.upper = defaults.upper
+      params.opacity = defaults.opacity
+      params.size = defaults.size
+    }
+    if plane.projection || params.segment {
+      params.peer = nil
+      params.sharpen = defaults.sharpen
+      params.slab = 0
+      if plane != .mip { params.hot = false }
+    }
+    if params.slab == 0 { params.projection = defaults.projection }
+    if params.peer == nil {
+      params.blend = defaults.blend
+      params.ceiling = defaults.ceiling
+    }
+    return params
+  }
+}
 struct RenderKey: Equatable {
   let study: UUID
   let n, index, mask: Int
   let plane: Plane
   let display: Display
+  var maskPending = false
+  init(
+    study: UUID, n: Int, index: Int, mask: Int, plane: Plane, display: Display,
+    maskPending: Bool = false
+  ) {
+    self.study = study
+    self.n = n
+    self.index = index
+    self.mask = mask
+    self.plane = plane
+    self.display = display.renderParameters(for: plane)
+    self.maskPending = maskPending
+  }
 }
 struct Mapping {
   let rect: CGRect
@@ -31,6 +74,31 @@ struct Mapping {
   }
 }
 
+struct OrientationMarkers: View {
+  let s: Series, p: Plane
+  var body: some View {
+    if s.stack && !p.projection {
+      let x = s.axes[p.axes[0]]
+      let y = s.axes[p.axes[1]]
+      ZStack {
+        HStack {
+          marker(x[0])
+          Spacer()
+          marker(x[1])
+        }
+        VStack {
+          marker(y[p == .axial ? 0 : 1])
+          Spacer()
+          marker(y[p == .axial ? 1 : 0])
+        }
+      }.padding(5).allowsHitTesting(false)
+    }
+  }
+  func marker(_ text: String) -> some View {
+    Text(text).font(.system(size: 11, weight: .bold)).foregroundStyle(.white).padding(4).background(
+      .black.opacity(0.78), in: RoundedRectangle(cornerRadius: 5))
+  }
+}
 struct Viewport: View {
   @Bindable var m: Studio
   let study: Study, s: Series, p: Plane
@@ -48,7 +116,7 @@ struct Viewport: View {
   private var key: RenderKey {
     RenderKey(
       study: study.id, n: m.seriesIndex, index: index, mask: m.maskVersion, plane: p,
-      display: m.display)
+      display: m.display, maskPending: m.maskPending)
   }
   var body: some View {
     let request = key
@@ -61,6 +129,7 @@ struct Viewport: View {
             .frame(width: map.rect.width, height: map.rect.height).position(
               x: map.rect.midX, y: map.rect.midY)
           if !p.projection && shown == request { overlays(map) }
+          OrientationMarkers(s: s, p: p)
         } else if failed {
           Text(tr("Rendering unavailable", "렌더링 불가")).foregroundStyle(.orange)
         } else {
@@ -93,7 +162,8 @@ struct Viewport: View {
       )
       .overlay(
         Rectangle().strokeBorder(
-          m.active == p ? p.tint.opacity(0.85) : .white.opacity(0.12), lineWidth: 1
+          m.active == p ? p.tint.opacity(0.85) : .white.opacity(0.12),
+          lineWidth: m.active == p ? 2 : 1
         ).allowsHitTesting(false)
       )
       .overlay(alignment: .topTrailing) {
@@ -125,18 +195,25 @@ struct Viewport: View {
         failed = !m.maskPending
         return
       }
-      if shown == request && !failed { return }
+      if shown == request && !failed {
+        m.rendered[p] = request.index
+        return
+      }
       do {
         if p.projection { try await Task.sleep(for: .milliseconds(65)) }
         let next = try await study.render(
           request.n, plane: p, index: request.index, display: request.display,
           sliceMask: m.sliceMask(p, request.index))
         try Task.checkCancellation()
+        guard key == request else { return }
         frame = next
         shown = request
+        if !p.projection && m.rendered[p] != request.index { m.rendered[p] = request.index }
         failed = false
       } catch {
-        if !Task.isCancelled {
+        if !Task.isCancelled && key == request {
+          shown = nil
+          if m.active == p { m.playing = false }
           failed = true
           frame = nil
         }
@@ -151,7 +228,8 @@ struct Viewport: View {
   }
 
   private var labels: some View {
-    VStack(alignment: .leading) {
+    let visible = shown?.display ?? m.display
+    return VStack(alignment: .leading) {
       HStack(spacing: 7) {
         Circle().fill(p.tint).frame(width: 6, height: 6)
         Text(p.title).bold()
@@ -164,24 +242,23 @@ struct Viewport: View {
       Spacer()
       HStack {
         if p.projection {
-          Text("\(Int(m.display.yaw))°  /  \(Int(m.display.pitch))°")
+          Text("\(Int(visible.yaw))°  /  \(Int(visible.pitch))°")
         } else {
-          Text("W \(fmt(m.display.width))   L \(fmt(m.display.center))")
+          Text("W \(fmt(visible.width))   L \(fmt(visible.center))").padding(4).background(
+            .black.opacity(0.78), in: Capsule())
         }
         Spacer()
-        Text("\(Int(zoom*100))%")
+        Text("\(Int(zoom*100))%").padding(4).background(.black.opacity(0.78), in: Capsule())
       }.font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.78)).shadow(
         color: .black, radius: 2)
     }.font(.system(size: 12)).padding(10).allowsHitTesting(false)
   }
 
   private func overlays(_ map: Mapping) -> some View {
-    let marks = m.marks.filter { $0.slice == index }
+    let marks = p == .axial ? m.marks.filter { $0.slice == index } : []
     let current = p.point(m.xyz, dims: s.dims)
     let cross = m.crosshair && s.stack
     let pending = m.angles.map(\.cg)
-    let dirs = s.axes[p.axes[0]]
-    let v = s.axes[p.axes[1]]
     let roi = m.probePlane == p ? m.probePath : []
     return Canvas { c, size in
       func line(_ a: CGPoint, _ b: CGPoint, _ color: Color, _ width: Double = 1.3) {
@@ -208,9 +285,18 @@ struct Viewport: View {
             with: .color(.yellow))
         }
         if !text.isEmpty {
-          c.draw(
-            Text(text).font(.system(size: 12, weight: .bold)).foregroundColor(.yellow),
-            at: CGPoint(x: last.x + 6, y: last.y - 10), anchor: .leading)
+          let caption = c.resolve(
+            Text(String(text.prefix(64))).font(.system(size: 12, weight: .semibold))
+              .foregroundColor(.yellow))
+          let measured = caption.measure(in: CGSize(width: max(20, size.width - 20), height: 48))
+          let origin = CGPoint(
+            x: max(5, min(last.x + 12, size.width - measured.width - 6)),
+            y: max(5, min(last.y - measured.height - 17, size.height - measured.height - 6)))
+          let rect = CGRect(origin: origin, size: measured)
+          c.fill(
+            Path(roundedRect: rect.insetBy(dx: -4, dy: -3), cornerRadius: 4),
+            with: .color(.black.opacity(0.8)))
+          c.draw(caption, in: rect)
         }
       }
       if cross {
@@ -238,18 +324,6 @@ struct Viewport: View {
         c.stroke(
           Path(ellipseIn: CGRect(x: x.x - r, y: x.y - r, width: 2 * r, height: 2 * r)),
           with: .color(.yellow), lineWidth: 1.5)
-      }
-      if s.stack {
-        for (label, point) in [
-          (dirs[0], CGPoint(x: 13, y: size.height / 2)),
-          (dirs[1], CGPoint(x: size.width - 13, y: size.height / 2)),
-          (v[p == .axial ? 0 : 1], CGPoint(x: size.width / 2, y: 15)),
-          (v[p == .axial ? 1 : 0], CGPoint(x: size.width / 2, y: size.height - 15)),
-        ] {
-          c.draw(
-            Text(label).font(.system(size: 11, weight: .semibold)).foregroundColor(.white),
-            at: point)
-        }
       }
     }.allowsHitTesting(false)
   }

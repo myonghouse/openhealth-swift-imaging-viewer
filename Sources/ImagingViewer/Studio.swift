@@ -73,6 +73,11 @@ extension EditPoint {
 }
 extension Annotation {
   func caption(_ s: Series) -> String {
+    if kind != .label && !label.isEmpty {
+      var copy = self
+      copy.label = ""
+      return label + " · " + copy.caption(s)
+    }
     let sp = s.calibrated ? s.spacing : nil
     let unit = sp == nil ? "px" : "mm"
     switch kind {
@@ -114,6 +119,27 @@ extension Annotation {
   var probePlane = Plane.axial
   var crosshair = true
   var playing = false
+  var showLightbox = false
+  var rendered: [Plane: Int] = [:]
+  var comparisonPending = false
+  var focusMode: Bool { !showLeft && !showRight }
+  @ObservationIgnored private var priorPanes = (true, true)
+  func toggleFocus() {
+    if focusMode {
+      (showLeft, showRight) = priorPanes
+    } else {
+      priorPanes = (showLeft, showRight)
+      showLeft = false
+      showRight = false
+    }
+  }
+  func cineStep() {
+    guard playing, !loading, !maskUnavailable, !showLightbox, !active.projection,
+      !(layout == .compare && comparisonPending),
+      rendered[active] == xyz[active.axes[2]]
+    else { return }
+    step(1, wrap: true)
+  }
   var fps = 12.0
   var viewportReset = 0
   var revision = 0
@@ -246,6 +272,8 @@ extension Annotation {
       message = tr("Encapsulated video playback is unavailable.", "캡슐화 동영상 재생은 지원하지 않습니다.")
       return
     }
+    if seriesIndex != n { rendered.removeAll() }
+    showLightbox = false
     seriesIndex = n
     if stores[n] == nil {
       stores[n] = try? EditStore(
@@ -279,6 +307,8 @@ extension Annotation {
   func setLayout(_ next: Layout) {
     invalidateProbe()
     playing = false
+    if layout != next { rendered.removeAll() }
+    showLightbox = false
     layout = next
     if next == .surface && inspector != 3 { inspector = 0 }
     if next == .single && active.projection { active = .axial }

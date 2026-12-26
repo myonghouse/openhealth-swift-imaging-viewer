@@ -111,6 +111,7 @@ public enum Geometry {
   public var canUndo: Bool { !past.isEmpty }
   public var canRedo: Bool { !future.isEmpty }
   private enum Change {
+    case replace(Annotation, Annotation, Int)
     case insert(Annotation, Int)
     case remove(Annotation, Int)
     case paint(BrushStroke, [Int], work: Int)
@@ -160,6 +161,25 @@ public enum Geometry {
     document.annotations.append(annotation)
     remember(.insert(annotation, index), cost)
   }
+  /// Reject stale selections and keep a correction in a single undo step.
+  public func update(
+    _ expected: Annotation, label: String, offset: EditPoint = EditPoint(x: 0, y: 0)
+  ) throws {
+    guard let i = document.annotations.firstIndex(of: expected) else {
+      throw EditError.invalidDocument
+    }
+    var next = expected
+    next.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    next.points = expected.points.map { EditPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
+    try Self.validate(next, document.dimensions)
+    guard next.kind != .label || !next.label.isEmpty else { throw EditError.invalidDocument }
+    guard next != expected else { return }
+    let encoder = JSONEncoder()
+    let delta = try encoder.encode(next).count - encoder.encode(expected).count
+    guard encodedBytes + delta <= Self.maxFile else { throw EditError.limitExceeded }
+    document.annotations[i] = next
+    remember(.replace(expected, next, i), delta)
+  }
   public func remove(_ id: UUID) {
     guard let i = document.annotations.firstIndex(where: { $0.id == id }) else { return }
     guard let bytes = try? JSONEncoder().encode(document.annotations[i]).count else { return }
@@ -189,6 +209,7 @@ public enum Geometry {
   public func undo() {
     guard let change = past.popLast() else { return }
     switch change.change {
+    case .replace(let old, _, let i): document.annotations[i] = old
     case .insert(_, let i): document.annotations.remove(at: i)
     case .remove(let a, let i): document.annotations.insert(a, at: i)
     case .paint(let s, let cells, let work):
@@ -203,6 +224,7 @@ public enum Geometry {
   public func redo() {
     guard let change = future.popLast() else { return }
     switch change.change {
+    case .replace(_, let new, let i): document.annotations[i] = new
     case .insert(let a, let i): document.annotations.insert(a, at: i)
     case .remove(_, let i): document.annotations.remove(at: i)
     case .paint(let s, let cells, let work):

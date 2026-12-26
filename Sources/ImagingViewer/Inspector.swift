@@ -4,6 +4,12 @@ import ViewerKit
 struct Inspector: View {
   @Bindable var m: Studio
   let s: Series
+  @State private var editing: Annotation?
+  @State private var note = ""
+  @State private var dx = 0
+  @State private var dy = 0
+  @State private var filter = ""
+  @State private var thisSlice = false
   var body: some View {
     VStack(spacing: 0) {
       Picker("", selection: $m.inspector) {
@@ -68,7 +74,7 @@ struct Inspector: View {
           preset(tr("Soft tissue", "연조직"), 50, 400)
         }
       }
-      let span = max(1, s.window[1])
+      let span = max(s.modality == "CT" ? 2048 : 1, s.window[1])
       control(tr("Width", "창 폭"), $m.display.width, 0.01...max(3, span * 4))
       control(
         tr("Level", "중심"), $m.display.center, (s.window[0] - 2 * span)...(s.window[0] + 2 * span))
@@ -149,20 +155,67 @@ struct Inspector: View {
       tr("Annotations", "주석") + "   \(m.marks.count)   ·   " + tr("Strokes", "획")
         + "   \(m.store?.document.strokes.count ?? 0)"
     ).foregroundStyle(.secondary)
-    ForEach(m.marks) { a in
-      HStack {
-        Button("#\(a.slice+1)   " + a.caption(s)) {
-          m.setLayout(.single)
-          m.active = .axial
-          m.xyz[2] = a.slice
-        }.lineLimit(1).buttonStyle(.plain)
-        Spacer()
-        Button {
-          m.change { $0.remove(a.id) }
-        } label: {
-          Image(systemName: "trash")
-        }.buttonStyle(.plain)
+    Button {
+      m.playing = false
+      let point = EditPoint(x: Double(m.xyz[0]), y: Double(m.xyz[1]))
+      let key = Annotation(
+        kind: .label, slice: m.xyz[2], points: [point],
+        label: tr("Key image", "주요 영상") + " #\(m.xyz[2]+1)")
+      m.change { try $0.add(key) }
+    } label: {
+      Label(tr("Mark key image", "주요 영상 표시"), systemImage: "bookmark")
+    }.disabled(m.store == nil)
+    if !m.marks.isEmpty {
+      TextField(tr("Filter notes or slice", "주석·단면 번호 검색"), text: $filter)
+      Toggle(tr("Current axial slice", "현재 축상 단면만"), isOn: $thisSlice)
+    }
+    LazyVStack(spacing: 10) {
+      ForEach(
+        m.marks.filter { mark in
+          (!thisSlice || mark.slice == m.xyz[2])
+            && (filter.isEmpty || mark.label.localizedCaseInsensitiveContains(filter)
+              || String(mark.slice + 1) == filter)
+        }
+      ) { a in
+        HStack {
+          Button("#\(a.slice+1)   " + a.caption(s)) {
+            m.setLayout(.single)
+            m.active = .axial
+            if let p = a.points.first { m.xyz = [Int(p.x), Int(p.y), a.slice] }
+          }.lineLimit(1).buttonStyle(.plain)
+          Spacer()
+          Button {
+            note = a.label
+            dx = 0
+            dy = 0
+            editing = a
+          } label: {
+            Image(systemName: "pencil")
+          }.buttonStyle(.plain).accessibilityLabel(tr("Edit annotation", "주석 수정"))
+          Button {
+            m.change { $0.remove(a.id) }
+          } label: {
+            Image(systemName: "trash")
+          }.buttonStyle(.plain)
+        }
       }
+    }.sheet(item: $editing) { a in
+      VStack(alignment: .leading, spacing: 14) {
+        Text(tr("Edit annotation", "주석 수정") + " · #\(a.slice+1)").font(.headline)
+        TextField(tr("Note", "메모"), text: $note)
+        Stepper(tr("Horizontal", "가로") + "   \(dx) px", value: $dx, in: (-s.dims[0])...s.dims[0])
+        Stepper(tr("Vertical", "세로") + "   \(dy) px", value: $dy, in: (-s.dims[1])...s.dims[1])
+        HStack {
+          Button(tr("Cancel", "취소")) { editing = nil }.keyboardShortcut(.cancelAction)
+          Spacer()
+          Button(tr("Apply", "적용")) {
+            m.change {
+              try $0.update(a, label: note, offset: EditPoint(x: Double(dx), y: Double(dy)))
+            }
+            editing = nil
+          }.keyboardShortcut(.defaultAction).disabled(!valid(a))
+        }
+      }.padding(20).frame(minWidth: 280)
     }
     Divider()
     HStack {
@@ -178,6 +231,14 @@ struct Inspector: View {
           "No stable instance identifiers. Edits are session-only.",
           "고정 인스턴스 ID가 없어 편집은 이 세션에서만 유지됩니다.")
     ).font(.caption).foregroundStyle(.secondary)
+  }
+  private func valid(_ a: Annotation) -> Bool {
+    note.utf8.count <= 2048
+      && (a.kind != .label || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      && a.points.allSatisfy {
+        (0..<Double(s.dims[0])).contains($0.x + Double(dx))
+          && (0..<Double(s.dims[1])).contains($0.y + Double(dy))
+      }
   }
   @ViewBuilder private var tags: some View {
     heading(tr("Series information", "시리즈 정보"))

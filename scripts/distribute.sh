@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 : "${SIGN_ID:?Set SIGN_ID to your Developer ID signing identity}"
 : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to your notarytool keychain profile}"
 bash scripts/engine.sh --apple
-swift test
+swift test -j 2
 bash scripts/package.sh
 stage=$(mktemp -d "$PWD/dist/release.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -34,4 +34,4 @@ xcrun stapler staple "$dmg"
 xcrun stapler validate "$dmg"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 mv "$dmg" dist/
-(cd dist && shasum -a 256 OpenHealth-Imaging.dmg > SHA256SUMS)
+(cd dist && shasum -a 256 OpenHealth-Imaging.dmg OpenHealth-Imaging.zip > SHA256SUMS)

@@ -20,9 +20,19 @@ Open files or a folder with **⌘O**, or drag them into the window. The viewer s
 
 - Choose a series, then scroll or use the arrow keys to step through slices. Click or drag the crosshair to navigate linked planes. Use the play button for frame playback.
 - Drag with the window tool to change width and level. Choose a CT preset or automatic window. Compatible series offer a fusion control. MPR, slab projections, MIP and 3D require suitable stack geometry.
-- Use **Compare** for series grouped by subject and modality. Each side has independent slice selection. The comparison does not register or align anatomy.
+- Use **Compare** for matching subjects and modalities. The right pane has independent scrolling, zoom and a series window option. **Link %** maps the relative slice index across stacks. It does not register anatomy or establish a physical correspondence.
 - Use the probe for a pixel value or drag a circular ROI for mean, standard deviation and count. Distance and area use pixel units when calibration is unavailable.
 - Choose **Surface** to orbit a threshold or mask surface, inspect its wireframe and export a binary STL. The surface uses the local volume grid.
+
+## Desktop reading tools
+
+On macOS choose the grid icon or **⌘G** for a 2 × 2 or 3 × 3 contact sheet of adjacent axial slices. Page through the stack and select a tile to return to its source. **⇧⌘F** toggles focus mode. The displayed frame controls the window and rotation labels. Playback waits for the selected plane to render.
+
+![Adjacent slices in a synthetic series](docs/contact-sheet.png)
+
+[Comparison of synthetic follow-up studies](docs/compare.png)
+
+In **Edits**, mark a key image at the crosshair, search labels or filter to the current axial slice. Select an annotation to return to it. The pencil changes a note and shifts the original points by a pixel offset. Undo restores both changes in one step. Changes belong to the sidecar and never overwrite DICOM pixels.
 
 ## Inspect CT and MR structures in 3D
 
