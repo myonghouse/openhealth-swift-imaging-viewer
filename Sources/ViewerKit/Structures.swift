@@ -155,11 +155,15 @@ public struct StructureSearch: Sendable {
         squares += r * r
         products += SIMD3(r.x * r.y, r.x * r.z, r.y * r.z)
       }
-      let center = sum / Double(count)
-      let variance = squares / Double(count) - center * center + scale * scale / 12
-      let cov =
-        products / Double(count)
-        - SIMD3(center.x * center.y, center.x * center.z, center.y * center.z)
+      let population = Double(count)
+      let center: SIMD3<Double> = sum / population
+      let meanSquares: SIMD3<Double> = squares / population
+      let centered: SIMD3<Double> = meanSquares - (center * center)
+      // Include the physical extent of each voxel along every axis.
+      let voxelVariance: SIMD3<Double> = (scale * scale) / 12.0
+      let variance: SIMD3<Double> = centered + voxelVariance
+      let offsets = SIMD3<Double>(center.x * center.y, center.x * center.z, center.y * center.z)
+      let cov: SIMD3<Double> = (products / population) - offsets
       let lambda = principalVariances(variance, cov)
       let longest = sqrt(lambda[2] / lambda[1])
       let spread = sqrt(lambda[2] / lambda[0])
@@ -185,7 +189,7 @@ public struct StructureSearch: Sendable {
           dist = v
         }
       }
-      let path =
+      let path: [GridPoint] =
         shape == .rounded
         ? [] : try trace(points, seed: best, width: w, height: h).map { point(Int($0)) }
       let step = max(1, (points.count + 4095) / 4096)
