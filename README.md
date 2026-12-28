@@ -52,6 +52,8 @@ The search uses six-connected regions and physical-coordinate moments. It examin
 
 Draw axial lines, three-point angles, boxes, labels, freehand paths or mask strokes. Undo and redo are per series. **⌘S** saves a separate `.ohmarks` JSON file. Reopen the original series and use **Load edits** to restore it. The importer checks the ordered series fingerprint and grid geometry. Series without stable identifiers support session-only editing.
 
+For a reconstructed stack, brush changes on one axial slice transfer only that slice to the engine. Changes spanning multiple slices and replacement of an existing mask use a full refresh. The engine still allocates a volume for reconstruction. Switching series releases the previous reconstruction and retains its sparse edits. Opening another study resets the annotation text and waits for its own frames before allowing playback.
+
 PNG and DICOM Secondary Capture exports contain rendered pixels, including any active mask overlay. Vector notes stay in the edits file. Secondary Capture creates a new RGB instance without source patient fields, original intensity values or calibration. Pixel content and notes can still identify a person. Review exports before sharing.
 
 ## Build from source

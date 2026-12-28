@@ -231,7 +231,13 @@ extension Annotation {
     let ticket = UUID()
     openingID = ticket
     opening = Task {
-      defer { if openingID == ticket { loading = false } }
+      defer {
+        if openingID == ticket {
+          loading = false
+          status = ""
+          opening = nil
+        }
+      }
       do {
         let next: Study
         if urls.isEmpty {
@@ -242,7 +248,9 @@ extension Annotation {
             defer { for url in grants { url.stopAccessingSecurityScopedResource() } }
           #endif
           next = try await Study.open(urls) { i, n in
-            Task { @MainActor in if self.openingID == ticket { self.status = "DICOM   \(i) / \(n)" }
+            Task { @MainActor in
+              guard self.loading, self.openingID == ticket else { return }
+              self.status = "DICOM   \(i) / \(n)"
             }
           }
         }
@@ -252,6 +260,8 @@ extension Annotation {
         }
         stores = [:]
         dirty = []
+        clearSeriesState()
+        message = nil
         seriesIndex = 0
         study = next
         sample = urls.isEmpty
@@ -265,6 +275,11 @@ extension Annotation {
       }
     }
   }
+  private func clearSeriesState() {
+    rendered.removeAll()
+    comparisonPending = false
+    label = tr("Note", "메모")
+  }
   func select(_ n: Int) {
     guard let study, study.catalog.series.indices.contains(n) else { return }
     let s = study.catalog.series[n]
@@ -272,7 +287,7 @@ extension Annotation {
       message = tr("Encapsulated video playback is unavailable.", "캡슐화 동영상 재생은 지원하지 않습니다.")
       return
     }
-    if seriesIndex != n { rendered.removeAll() }
+    if seriesIndex != n { clearSeriesState() }
     showLightbox = false
     seriesIndex = n
     if stores[n] == nil {
@@ -412,8 +427,8 @@ extension Annotation {
     display.segment = false
     mesh = nil
     maskPending = false
-    guard let study, let store, let s = series, s.stack else { return }
-    let needsMask = store.hasPaint
+    guard let study, let store, let s = series else { return }
+    let needsMask = s.stack && store.hasPaint
     maskPending = needsMask
     maskTask = Task {
       defer { if maskVersion == version { maskPending = false } }
@@ -422,17 +437,28 @@ extension Annotation {
       do {
         // The native engine shares a volume budget between all loaded series.
         // Keep only the active reconstruction. Other edits remain sparse.
-        if let old = uploadedMask, old.study == study.id, old.n != n || !needsMask {
+        if uploadedMask?.study != study.id { uploadedMask = nil }
+        if let old = uploadedMask, old.n != n || !needsMask {
           try await study.clearMask(old.n)
           uploadedMask = nil
         }
         guard needsMask else { return }
         try await Task.sleep(for: .milliseconds(45))
-        let snapshot = store.maskSnapshot()
-        let bytes = await Task.detached(priority: .userInitiated) { snapshot.packed() }.value
-        try Task.checkCancellation()
-        try await study.mask(bytes, series: n)
-        uploadedMask = (study.id, n)
+        let revision = store.maskRevision
+        let baseline = uploadedMask?.revision
+        if baseline != revision {
+          if let z = store.changedMaskSlice(since: baseline) {
+            let bytes = store.maskSlice(z) ?? Data(count: s.dims[0] * s.dims[1])
+            try await study.replaceAxialMask(bytes, series: n, index: z)
+          } else {
+            let snapshot = store.maskSnapshot()
+            let bytes = await Task.detached(priority: .userInitiated) { snapshot.packed() }.value
+            try Task.checkCancellation()
+            try await study.mask(bytes, series: n)
+          }
+          // Even a cancelled write may have completed. The next task waits for this baseline.
+          uploadedMask = (study.id, n, revision)
+        }
         try Task.checkCancellation()
         guard self.study?.id == study.id, seriesIndex == n, maskVersion == version else { return }
         display.segment = true
@@ -441,7 +467,7 @@ extension Annotation {
       }
     }
   }
-  @ObservationIgnored private var uploadedMask: (study: UUID, n: Int)?
+  @ObservationIgnored private var uploadedMask: (study: UUID, n: Int, revision: Int)?
   func edit(_ path: [CGPoint]) {
     guard let z = xyz.last, let first = path.first, let last = path.last else { return }
     var pts = path.map(EditPoint.init)

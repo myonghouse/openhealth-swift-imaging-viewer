@@ -127,6 +127,15 @@ public enum Geometry {
   public var hasPaint: Bool { !masks.isEmpty }
   public private(set) var revision = 0
   public private(set) var maskRevision = 0
+  private var lastSlice: Int?
+  private var sliceBase = 0
+
+  // A nil baseline denotes a new, empty engine volume.
+  public func changedMaskSlice(since baseline: Int?) -> Int? {
+    guard let baseline else { return masks.count == 1 ? masks.keys.first : nil }
+    guard baseline >= sliceBase, baseline < maskRevision else { return nil }
+    return lastSlice
+  }
   private struct Entry {
     let change: Change
     let byteDelta: Int
@@ -277,6 +286,7 @@ public enum Geometry {
     encodedBytes = rebuilt.encodedBytes
     revision += 1
     maskRevision += 1
+    lastSlice = nil
     past.removeAll()
     future.removeAll()
     historyCells = 0
@@ -315,7 +325,11 @@ public enum Geometry {
       data[cell] = value
       count += value == 1 ? 1 : -1
     }
-    if count != original { maskRevision += 1 }
+    if count != original {
+      if lastSlice != slice { sliceBase = maskRevision }
+      lastSlice = slice
+      maskRevision += 1
+    }
     if count == 0 {
       paintedCounts[slice] = nil
     } else {

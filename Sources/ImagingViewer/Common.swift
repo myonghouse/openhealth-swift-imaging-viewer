@@ -71,7 +71,12 @@ extension Studio {
         }
         display.center = w.center
         display.width = w.width
-      } catch { message = tr("No automatic window is available.", "자동 창 조절을 사용할 수 없습니다.") }
+      } catch {
+        guard self.study?.id == study.id, n == seriesIndex, xyz[2] == i, display == before else {
+          return
+        }
+        message = tr("No automatic window is available.", "자동 창 조절을 사용할 수 없습니다.")
+      }
     }
   }
 }

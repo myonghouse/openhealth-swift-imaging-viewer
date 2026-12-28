@@ -216,6 +216,13 @@ public struct Study: Sendable {
         "points": points.map { [$0.x, $0.y] }, "mode": "circle",
       ]))
   }
+  public func axialMask(series: Int, index: Int) async throws -> Data {
+    try await session.segmentationPlane(series: series, plane: .axial, index: index)
+  }
+  public func replaceAxialMask(_ pixels: Data, series: Int, index: Int) async throws {
+    try Task.checkCancellation()
+    _ = try await session.replaceSegmentationPlane(pixels, series: series, plane: .axial, index: index)
+  }
   public func clearMask(_ n: Int) async throws { try await session.clearSegmentation(series: n) }
   public func mask(_ data: Data, series: Int) async throws {
     try await session.setSegmentation(data, series: series)

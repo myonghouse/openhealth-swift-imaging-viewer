@@ -181,3 +181,71 @@ final class ReviewTests: XCTestCase {
     XCTAssertFalse(m.dirty.contains(1))
   }
 }
+
+extension ReviewTests {
+  func testReplacingStudyAtSameIndexResetsInteractionState() async throws {
+    let m = try await workspace()
+    let oldID = m.study?.id
+    m.rendered[.axial] = m.xyz[2]
+    m.comparisonPending = true
+    m.label = "Old annotation"
+    m.message = "Previous study"
+    m.open()
+    await m.opening?.value
+    XCTAssertNotNil(m.study)
+    XCTAssertNotEqual(m.study?.id, oldID)
+    XCTAssertEqual(m.seriesIndex, 0)
+    XCTAssertTrue(m.rendered.isEmpty)
+    XCTAssertFalse(m.comparisonPending)
+    XCTAssertEqual(m.label, Studio().label)
+    XCTAssertNil(m.message)
+    XCTAssertFalse(m.loading)
+    XCTAssertEqual(m.status, "")
+  }
+
+  func testMaskPlaneWritesAndCoalescedChangesMatchNativePixels() async throws {
+    let m = try await workspace()
+    let study = try XCTUnwrap(m.study)
+    let store = try XCTUnwrap(m.store)
+    let z = m.xyz[2]
+    m.choose(.brush)
+    m.edit([pt])
+    XCTAssertEqual(store.changedMaskSlice(since: nil), z)
+    await m.maskTask?.value
+    XCTAssertTrue(m.display.segment)
+    let first = try await study.axialMask(series: 0, index: z)
+    XCTAssertEqual(first, store.maskSlice(z))
+    let baseline = store.maskRevision
+    m.step(1)
+    m.edit([pt])
+    m.edit([CGPoint(x: 65, y: 50)])
+    XCTAssertEqual(store.changedMaskSlice(since: baseline), z + 1)
+    await m.maskTask?.value
+    let second = try await study.axialMask(series: 0, index: z + 1)
+    XCTAssertEqual(second, store.maskSlice(z + 1))
+    m.change { $0.undo() }
+    m.change { $0.undo() }
+    await m.maskTask?.value
+    let erased = try await study.axialMask(series: 0, index: z + 1)
+    XCTAssertEqual(erased, Data(count: first.count))
+    let preserved = try await study.axialMask(series: 0, index: z)
+    XCTAssertEqual(preserved, first)
+    let beforeBatch = store.maskRevision
+    m.change { $0.redo() }
+    m.step(1)
+    m.edit([pt])
+    XCTAssertNil(store.changedMaskSlice(since: beforeBatch))
+    await m.maskTask?.value
+    for slice in z...z + 2 {
+      let actual = try await study.axialMask(series: 0, index: slice)
+      XCTAssertEqual(actual, store.maskSlice(slice))
+    }
+    let beforeLoad = store.maskRevision
+    try store.load(store.encoded(), expectedSeriesUID: store.document.seriesUID)
+    XCTAssertNil(store.changedMaskSlice(since: beforeLoad))
+    m.select(1)
+    await m.maskTask?.value
+    let cleared = try await study.axialMask(series: 0, index: z)
+    XCTAssertEqual(cleared, Data(count: first.count))
+  }
+}
