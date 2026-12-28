@@ -2,16 +2,20 @@ import SwiftUI
 import ViewerKit
 
 extension Color {
-  static let panel = Color(red: 0.079, green: 0.094, blue: 0.117)
-  static let bar = Color(red: 0.112, green: 0.132, blue: 0.162)
-  static let accent = Color(red: 0.26, green: 0.83, blue: 0.86)
+  #if os(macOS)
+    static let panel = Color(nsColor: .windowBackgroundColor)
+  #else
+    static let panel = Color(uiColor: .systemBackground)
+  #endif
+  static let accent = Color.accentColor
 }
 struct StudyCanvas: View {
   @Bindable var m: Studio
   let study: Study
   let s: Series
   var body: some View {
-    switch m.layout {
+    Group {
+      switch m.layout {
     case .compare:
       HStack(spacing: 2) {
         VStack(spacing: 0) {
@@ -47,8 +51,9 @@ struct StudyCanvas: View {
         }
       }
     case .surface: SurfacePanel(m: m, study: study)
-    default: Viewport(m: m, study: study, s: s, p: m.currentPlane).id(m.currentPlane)
-    }
+      default: Viewport(m: m, study: study, s: s, p: m.currentPlane).id(m.currentPlane)
+      }
+    }.environment(\.colorScheme, .dark)
   }
 }
 
@@ -68,36 +73,5 @@ extension Studio {
         display.width = w.width
       } catch { message = tr("No automatic window is available.", "자동 창 조절을 사용할 수 없습니다.") }
     }
-  }
-}
-
-struct WorkspaceBackdrop: View {
-  var body: some View {
-    LinearGradient(
-      colors: [
-        Color(red: 0.075, green: 0.18, blue: 0.22),
-        Color(red: 0.055, green: 0.076, blue: 0.105),
-        Color(red: 0.095, green: 0.105, blue: 0.16),
-      ], startPoint: .topLeading, endPoint: .bottomTrailing
-    ).ignoresSafeArea()
-  }
-}
-
-extension View {
-  @ViewBuilder func controlChrome(radius: CGFloat = 22) -> some View {
-    #if compiler(>=6.2)
-      if #available(iOS 26.0, macOS 26.0, *) {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        self.background {
-          Color.clear.glassEffect(.regular, in: shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.13), lineWidth: 0.75))
-            .allowsHitTesting(false)
-        }
-      } else {
-        self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius))
-      }
-    #else
-      self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius))
-    #endif
   }
 }

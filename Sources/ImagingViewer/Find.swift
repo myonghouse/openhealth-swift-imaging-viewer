@@ -228,11 +228,10 @@ struct FindPanel: View {
                 ).foregroundStyle(.secondary)
               }
               Spacer()
-              Image(systemName: "chevron.right").foregroundStyle(.secondary)
-            }.padding(9).background(
-              finder.selected?.id == item.id ? Color.accent.opacity(0.15) : Color.bar,
-              in: RoundedRectangle(cornerRadius: 8))
-          }.buttonStyle(.plain)
+              Image(systemName: finder.selected?.id == item.id ? "checkmark" : "chevron.right")
+                .foregroundStyle(.secondary)
+            }
+          }.accessibilityAddTraits(finder.selected?.id == item.id ? .isSelected : [])
         }
       }
     }

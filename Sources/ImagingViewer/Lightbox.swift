@@ -63,7 +63,6 @@ struct Lightbox: View {
       display: m.display.renderParameters(for: .axial),
       mask: m.maskVersion, unavailable: m.maskUnavailable, pending: m.maskPending)
     return VStack(spacing: 10) {
-      controls(series, range, center)
       GeometryReader { geometry in
         let height = max(90, (geometry.size.height - CGFloat(columns - 1) * 5) / CGFloat(columns))
         ScrollView {
@@ -79,6 +78,9 @@ struct Lightbox: View {
     }
     .padding(10)
     .background(Color.black)
+    .safeAreaInset(edge: .top, spacing: 0) {
+      controls(series, range, center).background(.bar)
+    }
     .task(id: request) {
       frames = [:]
       failures = []
@@ -136,7 +138,7 @@ struct Lightbox: View {
       Button(tr("Current", "현재 단면")) { anchor = nil }
         .disabled(range.contains(m.xyz[2]) && anchor == nil)
     }
-    .padding(12).controlChrome(radius: 16)
+    .padding(12)
   }
 
   private func tile(_ series: Series, _ index: Int, _ request: LightboxKey) -> some View {

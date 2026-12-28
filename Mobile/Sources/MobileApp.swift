@@ -22,19 +22,14 @@ struct MobileViewer: View {
     NavigationStack {
       GeometryReader { geo in
         ZStack {
-          WorkspaceBackdrop()
+          Color.panel.ignoresSafeArea()
           if let study = m.study, let s = m.series {
             HStack(spacing: 0) {
               if !compact && m.showLeft && !full { Browser(m: m, study: study).frame(width: 165) }
               VStack(spacing: 0) {
-                if !full && vertical != .compact && m.layout != .surface { toolStrip }
                 StudyCanvas(m: m, study: study, s: s).id("\(study.id)-\(m.seriesIndex)").background(
                   .black)
-                if !full { transport(s) }
               }.frame(maxWidth: .infinity, maxHeight: .infinity)
-              if !compact && m.showRight && !full && geo.size.width > 840 {
-                Inspector(m: m, s: s).frame(width: 274)
-              }
             }
           } else if !m.loading {
             ContentUnavailableView(
@@ -47,7 +42,16 @@ struct MobileViewer: View {
               ProgressView()
               Text(m.status)
               Button(tr("Cancel", "취소")) { m.opening?.cancel() }
-            }.padding(24).controlChrome()
+            }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+          }
+        }
+        .inspector(isPresented: Binding(
+          get: { !compact && geo.size.width > 840 && m.showRight && !full },
+          set: { m.showRight = $0 })
+        ) {
+          if let s = m.series {
+            Inspector(m: m, s: s)
+              .inspectorColumnWidth(min: 274, ideal: 300, max: 400)
           }
         }
         .toolbar { navigation(wide: geo.size.width > 840) }
@@ -57,7 +61,6 @@ struct MobileViewer: View {
         .navigationBarTitleDisplayMode(.inline)
       }
     }
-    .preferredColorScheme(.dark).tint(Color.accent)
     .task { if m.study == nil && !m.loading { m.open() } }
     .onOpenURL { url in m.open([url]) }
     .onChange(of: m.study?.id) { _, _ in
@@ -152,6 +155,11 @@ struct MobileViewer: View {
     }
   }
   @ToolbarContentBuilder private func navigation(wide: Bool) -> some ToolbarContent {
+    if !full, let s = m.series {
+      ToolbarItem(placement: .bottomBar) {
+        transport(s)
+      }
+    }
     ToolbarItemGroup(placement: .topBarLeading) {
       Button {
         if compact {
@@ -200,9 +208,9 @@ struct MobileViewer: View {
         Button(full ? tr("Show controls", "도구 표시") : tr("Focus image", "영상 확대")) { full.toggle() }
         Menu(tr("Tools", "도구")) {
           ForEach(Tool.allCases, id: \.self) { t in
-            Button {
-              m.choose(t)
-            } label: {
+            Toggle(
+              isOn: Binding(get: { m.tool == t }, set: { if $0 { m.choose(t) } })
+            ) {
               Label(t.title, systemImage: t.icon)
             }.disabled(unavailable(t))
           }
@@ -236,24 +244,6 @@ struct MobileViewer: View {
   private func unavailable(_ t: Tool) -> Bool {
     m.layout == .surface || (t.editing && m.store == nil)
       || (t == .probe && m.currentPlane.projection)
-  }
-  private var toolStrip: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 3) {
-        ForEach(Tool.allCases, id: \.self) { t in
-          Button {
-            m.choose(t)
-          } label: {
-            Image(systemName: t.icon).font(.system(size: 18, weight: .medium)).frame(
-              width: 44, height: 44
-            )
-            .background(t == m.tool ? Color.accent.opacity(0.22) : .clear, in: Circle())
-          }.buttonStyle(.plain).foregroundStyle(t == m.tool ? Color.accent : .white)
-            .accessibilityLabel(t.title).disabled(unavailable(t)).accessibilityAddTraits(
-              t == m.tool ? .isSelected : [])
-        }
-      }.padding(.horizontal, 6)
-    }.frame(height: 50).controlChrome(radius: 26).padding(.horizontal, 10).padding(.vertical, 6)
   }
   private func transport(_ s: Series) -> some View {
     let a = m.active.axes[2]
@@ -290,7 +280,7 @@ struct MobileViewer: View {
           ).accessibilityLabel(tr("Slice", "단면")).disabled(count <= 1)
           Text("\(m.xyz[a]+1) / \(count)").font(.caption.monospacedDigit())
         }
-      }.padding(.horizontal, 15).frame(height: 48).controlChrome(radius: 26)
-    }.padding(.horizontal, 10).padding(.vertical, 7)
+      }
+    }.frame(maxWidth: .infinity)
   }
 }

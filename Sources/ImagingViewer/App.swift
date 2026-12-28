@@ -24,7 +24,6 @@ import ViewerKit
     let m = delegate.model
     Window("OpenHealth Imaging", id: "viewer") {
       Workspace(m: m).frame(minWidth: 1050, minHeight: 685)
-        .preferredColorScheme(.dark).tint(Color.accent)
         .task {
           if m.study == nil && !m.loading {
             m.open(history: CommandLine.arguments.contains("--history"))
@@ -123,45 +122,49 @@ struct Workspace: View {
   @Bindable var m: Studio
 
   var body: some View {
-    VStack(spacing: 0) {
-      if let study = m.study, let s = m.series {
-        if !m.showLightbox {
-          tools.padding(.horizontal, 10).padding(.vertical, 6)
-        }
-        HStack(spacing: 0) {
-          if m.showLeft {
-            Browser(m: m, study: study).frame(width: 186)
-            Divider()
-          }
+    NavigationSplitView(
+      columnVisibility: Binding(
+        get: { m.showLeft ? .all : .detailOnly },
+        set: { m.showLeft = $0 != .detailOnly })
+    ) {
+      if let study = m.study {
+        Browser(m: m, study: study)
+          .navigationSplitViewColumnWidth(min: 165, ideal: 200, max: 280)
+      }
+    } detail: {
+      Group {
+        if let study = m.study, let s = m.series {
           if m.showLightbox {
             Lightbox(m: m) { m.showLightbox = false }
           } else {
-            VStack(spacing: 0) {
-              StudyCanvas(m: m, study: study, s: s).id("\(study.id)-\(m.seriesIndex)").background(
-                .black)
-              bottom(s).controlChrome().padding(.horizontal, 9).padding(.vertical, 7)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            StudyCanvas(m: m, study: study, s: s)
+              .id("\(study.id)-\(m.seriesIndex)")
+              .background(.black)
+              .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottom(s).background(.bar)
+              }
           }
-          if m.showRight && !m.showLightbox {
-            Divider()
-            Inspector(m: m, s: s).frame(width: 266)
-          }
+        } else {
+          VStack {
+            if !m.loading {
+              Button(tr("Open DICOM", "DICOM 열기")) { m.importPanel() }
+                .buttonStyle(.borderedProminent)
+            }
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-      } else {
-        Spacer()
-        if !m.loading {
-          Button(tr("Open DICOM", "DICOM 열기")) { m.importPanel() }.buttonStyle(.borderedProminent)
-        }
-        Spacer()
       }
-    }.background(WorkspaceBackdrop())
+      .inspector(isPresented: Binding(
+        get: { m.showRight && !m.showLightbox },
+        set: { m.showRight = $0 })
+      ) {
+        if let s = m.series {
+          Inspector(m: m, s: s)
+            .inspectorColumnWidth(min: 266, ideal: 300, max: 400)
+        }
+      }
+    }
       .toolbar {
         ToolbarItemGroup(placement: .navigation) {
-          Button {
-            m.showLeft.toggle()
-          } label: {
-            Label(tr("Series", "시리즈"), systemImage: "sidebar.left")
-          }.help(tr("Show series", "시리즈 보기"))
           Button {
             m.importPanel()
           } label: {
@@ -176,6 +179,11 @@ struct Workspace: View {
           }.labelsHidden().pickerStyle(.segmented).fixedSize().disabled(m.showLightbox)
         }
         ToolbarItemGroup(placement: .primaryAction) {
+          Menu {
+            tools
+          } label: {
+            Label(m.tool.title, systemImage: m.tool.icon)
+          }.disabled(m.study == nil || m.showLightbox)
           Button {
             m.playing = false
             m.showLightbox.toggle()
@@ -206,7 +214,7 @@ struct Workspace: View {
               ProgressView()
               Text(m.status)
               Button(tr("Cancel", "취소")) { m.opening?.cancel() }
-            }.padding(28).background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
+            }.padding(28).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
           }
         }
       }
@@ -248,66 +256,51 @@ struct Workspace: View {
       Label(tr("Export", "내보내기"), systemImage: "square.and.arrow.up")
     }.fixedSize().disabled(m.study == nil)
   }
-  private func group(_ label: String, _ tools: [Tool]) -> some View {
-    HStack(spacing: 2) {
-      Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.leading, 6)
-      ForEach(tools, id: \.self) { t in
-        icon(t.icon, t.title, on: m.tool == t) { m.choose(t) }.disabled(
+  private var tools: some View {
+    Group {
+      ForEach(Tool.allCases, id: \.self) { t in
+        Toggle(
+          isOn: Binding(get: { m.tool == t }, set: { if $0 { m.choose(t) } })
+        ) {
+          Label(t.title, systemImage: t.icon)
+        }.disabled(
           (t.editing && m.store == nil) || m.layout == .surface
             || (t == .probe && m.currentPlane.projection))
       }
-    }.padding(3).controlChrome(radius: 16)
-  }
-  private var tools: some View {
-    HStack(spacing: 9) {
-      group(tr("View", "보기"), [.locate, .window, .pan, .zoom])
-      group(tr("Measure", "측정"), [.probe, .line, .angle, .box])
-      group(tr("Edit", "편집"), [.label, .freehand, .brush, .erase])
-      HStack(spacing: 1) {
-        icon("arrow.uturn.backward", tr("Undo", "실행 취소")) { m.change { $0.undo() } }.disabled(
-          !m.canUndo)
-        icon("arrow.uturn.forward", tr("Redo", "다시 실행")) { m.change { $0.redo() } }.disabled(
-          !m.canRedo)
-      }.padding(3).controlChrome(radius: 16)
-      Spacer(minLength: 0)
-      if m.sample { Text(tr("Synthetic", "합성")).font(.caption).foregroundStyle(.orange) }
-      if let skipped = m.study?.catalog.skipped, skipped > 0 {
-        Text(tr("Skipped", "건너뜀") + " \(skipped)").font(.caption).foregroundStyle(.orange)
-      }
-      if !m.dirty.isEmpty {
-        Image(systemName: "circle.fill").font(.caption2).foregroundStyle(.orange).help(
-          tr("Unsaved edits", "저장하지 않은 편집"))
-      }
-      ViewThatFits(in: .horizontal) {
-        Text(m.tool.title).font(.callout.weight(.medium)).foregroundStyle(Color.accent).fixedSize()
-        EmptyView()
-      }
+      Divider()
+      Button(tr("Undo", "실행 취소")) { m.change { $0.undo() } }.disabled(!m.canUndo)
+      Button(tr("Redo", "다시 실행")) { m.change { $0.redo() } }.disabled(!m.canRedo)
+      Toggle(tr("Crosshair", "십자선"), isOn: $m.crosshair)
+      Button(tr("Reset view", "초기화")) { m.reset() }
       if m.series?.stack == true {
-        Button {
+        Button(tr("Find in 3D", "3D 탐색")) {
           m.inspector = 3
           m.showRight = true
-        } label: {
-          Label(tr("Find in 3D", "3D 탐색"), systemImage: "viewfinder.circle")
-        }.buttonStyle(.bordered)
+        }
       }
-      icon("plus", tr("Crosshair", "십자선"), on: m.crosshair) { m.crosshair.toggle() }
-      icon("arrow.counterclockwise", tr("Reset view", "초기화")) { m.reset() }
-    }.frame(height: 38)
-  }
-  private func icon(
-    _ name: String, _ help: String, on: Bool = false, _ action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      Image(systemName: name).font(.system(size: 15)).frame(width: 31, height: 30).background(
-        on ? Color.accent.opacity(0.26) : .clear, in: Capsule())
-    }.buttonStyle(.plain).foregroundStyle(on ? Color.accent : .primary).help(help)
-      .accessibilityLabel(help).accessibilityAddTraits(on ? .isSelected : [])
+      if m.sample { Text(tr("Synthetic", "합성")) }
+      if let skipped = m.study?.catalog.skipped, skipped > 0 {
+        Text(tr("Skipped", "건너뜀") + " \(skipped)")
+      }
+      if !m.dirty.isEmpty { Text(tr("Unsaved edits", "저장하지 않은 편집")) }
+    }
   }
   private func bottom(_ s: Series) -> some View {
     let p = m.active.projection ? Plane.axial : m.active
     let a = p.axes[2]
     let count = s.dims[a]
     return HStack(spacing: 10) {
+      if m.sample {
+        Text(tr("Synthetic", "합성")).foregroundStyle(.orange)
+      }
+      if let skipped = m.study?.catalog.skipped, skipped > 0 {
+        Text(tr("Skipped", "건너뜀") + " \(skipped)").foregroundStyle(.orange)
+      }
+      if !m.dirty.isEmpty {
+        Image(systemName: "circle.fill").foregroundStyle(.orange)
+          .accessibilityLabel(tr("Unsaved edits", "저장하지 않은 편집"))
+          .help(tr("Unsaved edits", "저장하지 않은 편집"))
+      }
       if m.maskUnavailable {
         Text(
           m.maskPending ? tr("Updating mask…", "마스크 갱신 중…") : tr("Mask unavailable", "마스크 표시 불가")
@@ -329,8 +322,13 @@ struct Workspace: View {
           .secondary)
         Spacer()
       } else {
-        icon(m.playing ? "pause.fill" : "play.fill", "Cine") { m.playing.toggle() }.disabled(
-          count < 2 || m.tool.editing || m.tool == .probe)
+        Button {
+          m.playing.toggle()
+        } label: {
+          Label(
+            m.playing ? tr("Pause", "일시 정지") : tr("Play", "재생"),
+            systemImage: m.playing ? "pause.fill" : "play.fill")
+        }.labelStyle(.iconOnly).disabled(count < 2 || m.tool.editing || m.tool == .probe)
         Picker("", selection: $m.fps) {
           ForEach(Array(Set([5.0, 12, 24, 30, m.fps])).sorted(), id: \.self) { v in
             Text("\(fmt(v)) fps").tag(v)
@@ -340,7 +338,7 @@ struct Workspace: View {
         Slider(
           value: Binding(get: { Double(m.xyz[a]) }, set: { m.xyz[a] = Int($0.rounded()) }),
           in: 0...Double(max(1, count - 1))
-        ).disabled(count < 2)
+        ).accessibilityLabel(tr("Slice", "단면")).disabled(count < 2)
         Text("\(m.xyz[a]+1) / \(count)").monospacedDigit()
       }
     }.padding(.horizontal, 13).font(.caption).frame(height: 40)

@@ -19,8 +19,8 @@ struct Inspector: View {
         Text(tr("Find", "탐색")).tag(3)
       }.labelsHidden().pickerStyle(.segmented).padding(12)
       Divider()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
+      Form {
+        Section {
           if m.inspector == 0 {
             display
           } else if m.inspector == 1 {
@@ -30,18 +30,12 @@ struct Inspector: View {
           } else {
             tags
           }
-        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-      }
-    }.background(Color.panel)
-      #if os(iOS)
-        .font(.subheadline)
-      #else
-        .font(.system(size: 12))
-      #endif
+        }
+      }.formStyle(.grouped)
+    }
   }
   private func heading(_ text: String) -> some View {
-    Text(text.uppercased()).font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(
-      .secondary)
+    Text(text).font(.headline).foregroundStyle(.secondary)
   }
   private func control(_ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double>)
     -> some View
@@ -182,7 +176,7 @@ struct Inspector: View {
             m.setLayout(.single)
             m.active = .axial
             if let p = a.points.first { m.xyz = [Int(p.x), Int(p.y), a.slice] }
-          }.lineLimit(1).buttonStyle(.plain)
+          }.lineLimit(1)
           Spacer()
           Button {
             note = a.label
@@ -191,12 +185,12 @@ struct Inspector: View {
             editing = a
           } label: {
             Image(systemName: "pencil")
-          }.buttonStyle(.plain).accessibilityLabel(tr("Edit annotation", "주석 수정"))
+          }.accessibilityLabel(tr("Edit annotation", "주석 수정"))
           Button {
             m.change { $0.remove(a.id) }
           } label: {
             Image(systemName: "trash")
-          }.buttonStyle(.plain)
+          }.accessibilityLabel(tr("Delete annotation", "주석 삭제"))
         }
       }
     }.sheet(item: $editing) { a in
