@@ -245,42 +245,18 @@ struct MobileViewer: View {
     m.layout == .surface || (t.editing && m.store == nil)
       || (t == .probe && m.currentPlane.projection)
   }
-  private func transport(_ s: Series) -> some View {
-    let a = m.active.axes[2]
-    let count = s.dims[a]
-    return VStack(spacing: 3) {
-      if let r = m.probe {
-        Text(
-          "\(fmt(r.value)) \(s.unit ?? "")"
-            + (r.roi.map { "   μ \(fmt($0.mean))   σ \(fmt($0.sd))" } ?? "")
-        ).font(.caption).foregroundStyle(.yellow)
-      }
-      HStack(spacing: 10) {
-        if m.currentPlane.projection {
-          Text(tr("Tap to locate · drag to rotate", "탭으로 단면 이동 · 드래그로 회전")).font(.caption)
-          Spacer()
-          Button(tr("Find", "탐색")) {
-            m.inspector = 3
-            m.mobileFiles.panel = .settings
-          }
-        } else {
-          Button {
-            m.playing.toggle()
-          } label: {
-            Image(systemName: m.playing ? "pause.fill" : "play.fill").frame(width: 36, height: 44)
-          }.accessibilityLabel(m.playing ? tr("Pause", "일시 정지") : tr("Play", "재생")).disabled(
-            count <= 1 || m.tool.editing || m.tool == .probe)
-          Slider(
-            value: Binding(
-              get: { Double(m.xyz[a]) },
-              set: {
-                m.playing = false
-                m.xyz[a] = Int($0.rounded())
-              }), in: 0...Double(max(1, count - 1))
-          ).accessibilityLabel(tr("Slice", "단면")).disabled(count <= 1)
-          Text("\(m.xyz[a]+1) / \(count)").font(.caption.monospacedDigit())
+  @ViewBuilder private func transport(_ s: Series) -> some View {
+    if m.currentPlane.projection {
+      HStack {
+        Text(tr("Tap to locate · drag to rotate", "탭으로 단면 이동 · 드래그로 회전")).font(.caption)
+        Spacer()
+        Button(tr("Find", "탐색")) {
+          m.inspector = 3
+          m.mobileFiles.panel = .settings
         }
       }
-    }.frame(maxWidth: .infinity)
+    } else {
+      SliceControls(m: m, s: s).frame(maxWidth: .infinity)
+    }
   }
 }

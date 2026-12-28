@@ -347,6 +347,14 @@ extension Annotation {
     }
     tool = next
   }
+  func goToSlice(_ number: Int) {
+    let plane = currentPlane
+    guard let series, !plane.projection, number > 0, number <= series.dims[plane.axes[2]] else {
+      return
+    }
+    playing = false
+    xyz[plane.axes[2]] = number - 1
+  }
   func step(_ delta: Int, plane: Plane? = nil, wrap: Bool = false) {
     guard let s = series else { return }
     let p = plane ?? active

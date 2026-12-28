@@ -21,6 +21,8 @@ Open files or a folder with **⌘O**, or drag them into the window. The viewer s
 - Choose a series, then scroll or use the arrow keys to step through slices. Click or drag the crosshair to navigate linked planes. Use the play button for frame playback.
 - Drag with the window tool to change width and level. Choose a CT preset or automatic window. Compatible series offer a fusion control. MPR, slab projections, MIP and 3D require suitable stack geometry.
 - Use **Compare** for matching subjects and modalities. The right pane has independent scrolling, zoom and a series window option. **Link %** maps the relative slice index across stacks. It does not register anatomy or establish a physical correspondence.
+- Select the slice counter to jump to a numbered slice (starting at 1). On iPhone and iPad this also opens previous/next controls and playback speed. Manual jumps and scrubbing pause playback.
+- Select the measured pixel value for the full ROI statistics, including minimum and maximum, or to clear the measurement.
 - Use the probe for a pixel value or drag a circular ROI for mean, standard deviation and count. Distance and area use pixel units when calibration is unavailable.
 - Choose **Surface** to orbit a threshold or mask surface, inspect its wireframe and export a binary STL. The surface uses the local volume grid.
 

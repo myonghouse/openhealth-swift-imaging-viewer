@@ -249,3 +249,30 @@ extension ReviewTests {
     XCTAssertEqual(cleared, Data(count: first.count))
   }
 }
+
+extension ReviewTests {
+  func testManualSliceNavigationUsesActivePlaneAndPauses() async throws {
+    let m = try await workspace()
+    let s = try XCTUnwrap(m.series)
+    for plane in [Plane.axial, .coronal, .sagittal] {
+      m.active = plane
+      let axis = plane.axes[2]
+      let count = s.dims[axis]
+      var expected = m.xyz
+      m.playing = true
+      m.goToSlice(1)
+      expected[axis] = 0
+      XCTAssertFalse(m.playing)
+      XCTAssertEqual(m.xyz, expected)
+      m.goToSlice(count)
+      expected[axis] = count - 1
+      m.goToSlice(0)
+      m.goToSlice(count + 1)
+      XCTAssertEqual(m.xyz, expected)
+    }
+    m.setLayout(.volume)
+    let old = m.xyz
+    m.goToSlice(1)
+    XCTAssertEqual(m.xyz, old)
+  }
+}

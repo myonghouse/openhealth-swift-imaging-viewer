@@ -183,7 +183,7 @@ struct Workspace: View {
             tools
           } label: {
             Label(m.tool.title, systemImage: m.tool.icon)
-          }.disabled(m.study == nil || m.showLightbox)
+          }.help(tr("Tools", "도구") + " · " + m.tool.title).disabled(m.study == nil || m.showLightbox)
           Button {
             m.playing = false
             m.showLightbox.toggle()
@@ -258,15 +258,9 @@ struct Workspace: View {
   }
   private var tools: some View {
     Group {
-      ForEach(Tool.allCases, id: \.self) { t in
-        Toggle(
-          isOn: Binding(get: { m.tool == t }, set: { if $0 { m.choose(t) } })
-        ) {
-          Label(t.title, systemImage: t.icon)
-        }.disabled(
-          (t.editing && m.store == nil) || m.layout == .surface
-            || (t == .probe && m.currentPlane.projection))
-      }
+      Section(tr("Navigate", "탐색")) { toolItems([.locate, .window, .pan, .zoom]) }
+      Section(tr("Measure", "측정")) { toolItems([.probe, .line, .angle, .box]) }
+      Section(tr("Annotate", "주석")) { toolItems([.label, .freehand, .brush, .erase]) }
       Divider()
       Button(tr("Undo", "실행 취소")) { m.change { $0.undo() } }.disabled(!m.canUndo)
       Button(tr("Redo", "다시 실행")) { m.change { $0.redo() } }.disabled(!m.canRedo)
@@ -285,10 +279,18 @@ struct Workspace: View {
       if !m.dirty.isEmpty { Text(tr("Unsaved edits", "저장하지 않은 편집")) }
     }
   }
+  private func toolItems(_ items: [Tool]) -> some View {
+    ForEach(items, id: \.self) { t in
+      Toggle(
+        isOn: Binding(get: { m.tool == t }, set: { if $0 { m.choose(t) } })
+      ) {
+        Label(t.title, systemImage: t.icon)
+      }.disabled(
+        (t.editing && m.store == nil) || m.layout == .surface
+          || (t == .probe && m.currentPlane.projection))
+    }
+  }
   private func bottom(_ s: Series) -> some View {
-    let p = m.active.projection ? Plane.axial : m.active
-    let a = p.axes[2]
-    let count = s.dims[a]
     return HStack(spacing: 10) {
       if m.sample {
         Text(tr("Synthetic", "합성")).foregroundStyle(.orange)
@@ -307,14 +309,7 @@ struct Workspace: View {
         ).foregroundStyle(.orange)
       }
       if let probe = m.probe {
-        Text("\(fmt(probe.value)) \(s.unit ?? "")").foregroundStyle(.yellow)
-        if let roi = probe.roi {
-          Text("ROI   μ \(fmt(roi.mean))   σ \(fmt(roi.sd))   n \(roi.count)").help(
-            "Min \(fmt(roi.min)) · Max \(fmt(roi.max))")
-        }
-        Button("×") { m.invalidateProbe() }
-      }
-      if m.probe != nil {
+        ProbeDetails(m: m, probe: probe, unit: s.unit ?? "")
         Spacer()
       } else if m.currentPlane.projection {
         Spacer()
@@ -322,24 +317,7 @@ struct Workspace: View {
           .secondary)
         Spacer()
       } else {
-        Button {
-          m.playing.toggle()
-        } label: {
-          Label(
-            m.playing ? tr("Pause", "일시 정지") : tr("Play", "재생"),
-            systemImage: m.playing ? "pause.fill" : "play.fill")
-        }.labelStyle(.iconOnly).disabled(count < 2 || m.tool.editing || m.tool == .probe)
-        Picker("", selection: $m.fps) {
-          ForEach(Array(Set([5.0, 12, 24, 30, m.fps])).sorted(), id: \.self) { v in
-            Text("\(fmt(v)) fps").tag(v)
-          }
-        }.labelsHidden().frame(width: 92)
-        Text(p.title).foregroundStyle(p.tint)
-        Slider(
-          value: Binding(get: { Double(m.xyz[a]) }, set: { m.xyz[a] = Int($0.rounded()) }),
-          in: 0...Double(max(1, count - 1))
-        ).accessibilityLabel(tr("Slice", "단면")).disabled(count < 2)
-        Text("\(m.xyz[a]+1) / \(count)").monospacedDigit()
+        SliceControls(m: m, s: s)
       }
     }.padding(.horizontal, 13).font(.caption).frame(height: 40)
   }
