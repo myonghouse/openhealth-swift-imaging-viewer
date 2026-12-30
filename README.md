@@ -1,10 +1,10 @@
 # OpenHealth Imaging
 
-[![Build](https://github.com/myonghouse/openhealth-swift-imaging-viewer/actions/workflows/build.yml/badge.svg)](https://github.com/myonghouse/openhealth-swift-imaging-viewer/actions/workflows/build.yml)
+[![Build](https://github.com/openhealth-fhir/openhealth-swift-imaging-viewer/actions/workflows/build.yml/badge.svg)](https://github.com/openhealth-fhir/openhealth-swift-imaging-viewer/actions/workflows/build.yml)
 
-A local DICOM viewer and annotation editor for macOS 14+ on Apple silicon and Intel, iOS 17+ and iPadOS 17+. SwiftUI and SceneKit share the [Rust imaging engine](https://github.com/myonghouse/openhealth-lib-imaging) with [OpenHealth Web](https://github.com/myonghouse/openhealth-web).
+A local DICOM viewer and annotation editor for macOS 14+ on Apple silicon and Intel, iOS 17+ and iPadOS 17+. SwiftUI and SceneKit share the [Rust imaging engine](https://github.com/openhealth-fhir/openhealth-lib-imaging) with [OpenHealth Web](https://github.com/openhealth-fhir/openhealth-web).
 
-[Download a macOS build](https://github.com/myonghouse/openhealth-swift-imaging-viewer/releases) · [한국어 편집 화면](docs/annotations.png)
+[Download a macOS build](https://github.com/openhealth-fhir/openhealth-swift-imaging-viewer/releases) · [한국어 편집 화면](docs/annotations.png)
 
 ![Linked MPR and rendered volume from a synthetic chest phantom](docs/workspace.png)
 
@@ -63,7 +63,7 @@ PNG and DICOM Secondary Capture exports contain rendered pixels, including any a
 Use Xcode, Rust stable and a recursive checkout.
 
 ```sh
-git clone --recurse-submodules https://github.com/myonghouse/openhealth-swift-imaging-viewer.git
+git clone --recurse-submodules https://github.com/openhealth-fhir/openhealth-swift-imaging-viewer.git
 cd openhealth-swift-imaging-viewer
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 bash scripts/engine.sh
