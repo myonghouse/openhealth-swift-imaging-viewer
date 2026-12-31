@@ -98,6 +98,11 @@ extension Annotation {
   var study: Study?
   var seriesIndex = 0
   var series: Series? { study?.catalog.series[seriesIndex] }
+  var suggestedFolder: URL?
+  var browseFolder = false
+  var editKeys = false
+  var fileTools = false
+  var boundToChart = false
   var sample = false
   var loading = false
   var status = ""
@@ -114,6 +119,13 @@ extension Annotation {
   var angles = [EditPoint]()
   var label = tr("Note", "메모")
   var radius = 6.0
+  var atlas = false
+  var movie: MovieSource?
+  var pendingVideo: MovieSource?
+  var spherical = false
+  var sphereRadius = 5.0
+  var stamping = false
+  @ObservationIgnored var stampTask: Task<Void, Never>?
   var probe: Probe?
   var probePath: [CGPoint] = []
   var probePlane = Plane.axial
@@ -206,6 +218,7 @@ extension Annotation {
       return a.runModal() == .alertSecondButtonReturn
     }
     func importPanel() {
+      guard !boundToChart else { return }
       let p = NSOpenPanel()
       p.canChooseDirectories = true
       p.canChooseFiles = true
@@ -215,6 +228,7 @@ extension Annotation {
     }
   #endif
   func open(_ urls: [URL] = [], history: Bool = false, discardConfirmed: Bool = false) {
+    guard !boundToChart else { return }
     #if os(iOS)
       if !dirty.isEmpty && !discardConfirmed {
         pendingDiscard = { [weak self] in self?.open(urls, history: history, discardConfirmed: true)
@@ -256,7 +270,9 @@ extension Annotation {
         }
         try Task.checkCancellation()
         guard let index = next.catalog.series.firstIndex(where: { !$0.video }) else {
-          throw ViewerError.empty
+          playing = false
+          movie = MovieSource(study: next, index: 0)
+          return
         }
         stores = [:]
         dirty = []
@@ -267,6 +283,15 @@ extension Annotation {
         sample = urls.isEmpty
         select(index)
       } catch is CancellationError {} catch {
+        #if os(macOS)
+          if !Task.isCancelled, case ViewerError.limit = error, urls.count == 1,
+            (try? urls[0].resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+          {
+            suggestedFolder = urls[0]
+            browseFolder = true
+            return
+          }
+        #endif
         if !Task.isCancelled {
           message = tr(
             "Unable to open this study. Check the file format, available memory and supported transfer syntaxes.",
@@ -284,7 +309,8 @@ extension Annotation {
     guard let study, study.catalog.series.indices.contains(n) else { return }
     let s = study.catalog.series[n]
     guard !s.video else {
-      message = tr("Encapsulated video playback is unavailable.", "캡슐화 동영상 재생은 지원하지 않습니다.")
+      playing = false
+      movie = MovieSource(study: study, index: n)
       return
     }
     if seriesIndex != n { clearSeriesState() }
@@ -305,6 +331,7 @@ extension Annotation {
     guard let s = series else { return }
     playing = false
     tool = .locate
+    spherical = false
     active = .axial
     xyz = s.middle
     viewportReset += 1
@@ -476,10 +503,43 @@ extension Annotation {
     }
   }
   @ObservationIgnored private var uploadedMask: (study: UUID, n: Int, revision: Int)?
+  func stamp(_ center: GridPoint) {
+    guard let study, let store, series?.stack == true, !maskUnavailable, !maskPending, !stamping,
+      !loading, !playing, tool == .brush || tool == .erase
+    else { return }
+    let n = seriesIndex
+    let rev = store.revision
+    let erase = tool == .erase
+    let r = sphereRadius
+    let snapshot = store.maskSnapshot()
+    stamping = true
+    stampTask = Task {
+      defer { stamping = false }
+      do {
+        guard
+          let stroke = try await study.sphere(
+            n, center: center, radiusMM: r, erase: erase, snapshot: snapshot)
+        else { return }
+        try Task.checkCancellation()
+        guard self.study?.id == study.id, seriesIndex == n, self.store === store,
+          store.revision == rev, !loading
+        else { return }
+        change { try $0.paint(stroke) }
+      } catch {
+        if !Task.isCancelled {
+          message = tr("Cannot apply 3D brush. Check radius and mask.", "3D 브러시 반경과 마스크를 확인하세요.")
+        }
+      }
+    }
+  }
   func edit(_ path: [CGPoint]) {
     guard let z = xyz.last, let first = path.first, let last = path.last else { return }
     var pts = path.map(EditPoint.init)
     if tool == .brush || tool == .erase {
+      if spherical && series?.stack == true {
+        stamp(GridPoint(Int(last.x.rounded()), Int(last.y.rounded()), z))
+        return
+      }
       change {
         try $0.paint(BrushStroke(slice: z, points: pts, radius: radius, erase: tool == .erase))
       }

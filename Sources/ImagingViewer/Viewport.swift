@@ -9,7 +9,19 @@ extension Display {
       params.segment = false
       params.peer = nil
     }
+    if plane != .mip { params.rangeMIP = false }
+    if plane != .volume { params.mesh = false }
+    if !params.mesh {
+      params.clipAxis = defaults.clipAxis
+      params.clipPercent = defaults.clipPercent
+      params.smooth = defaults.smooth
+      params.wire = false
+      params.light = defaults.light
+    }
     if !plane.projection {
+      params.firstSlice = 0
+      params.lastSlice = nil
+      params.patientOrientation = false
       params.yaw = defaults.yaw
       params.pitch = defaults.pitch
       params.threshold = defaults.threshold
@@ -110,83 +122,22 @@ struct Viewport: View {
   @State private var startZoom = 1.0
   @State private var startOffset = CGSize.zero
   @State private var startDisplay = Display()
+  @GestureState private var dragging = false
+  @State private var lastOrbit: ContinuousClock.Instant?
   @State private var path = [CGPoint]()
   @State private var pinching: Double?
   private var index: Int { p.projection ? 0 : m.xyz[p.axes[2]] }
   private var key: RenderKey {
     RenderKey(
       study: study.id, n: m.seriesIndex, index: index, mask: m.maskVersion, plane: p,
-      display: m.display, maskPending: m.maskPending)
+      display: m.display.interactiveProjection(p.projection && dragging && lastOrbit != nil),
+      maskPending: m.maskPending)
   }
   var body: some View {
     let request = key
-    GeometryReader { g in
-      let map = Mapping(size: g.size, series: s, plane: p, zoom: zoom, offset: offset)
-      ZStack {
-        Color.black
-        if let frame, !failed {
-          Image(decorative: frame.image, scale: 1).resizable().interpolation(.high)
-            .frame(width: map.rect.width, height: map.rect.height).position(
-              x: map.rect.midX, y: map.rect.midY)
-          if !p.projection && shown == request { overlays(map) }
-          OrientationMarkers(s: s, p: p)
-        } else if failed {
-          Text(tr("Rendering unavailable", "렌더링 불가")).foregroundStyle(.orange)
-        } else {
-          ProgressView().controlSize(.small)
-        }
-        labels
-      }
-      .clipped().contentShape(Rectangle())
-      #if os(macOS)
-        .background {
-          if !p.projection {
-            SliceWheel { delta in
-              guard !m.loading, !m.tool.editing || p == .axial else { return }
-              m.playing = false
-              m.active = p
-              m.step(delta, plane: p)
-            }
-          }
-        }
-      #endif
-      .gesture(drag(map))
-      .simultaneousGesture(
-        MagnificationGesture().onChanged { v in
-          if pinching == nil {
-            pinching = zoom
-            path = []
-          }
-          zoom = max(0.3, min(12, (pinching ?? 1) * v))
-        }.onEnded { _ in pinching = nil }
-      )
-      .overlay(
-        Rectangle().strokeBorder(
-          m.active == p ? p.tint.opacity(0.85) : .white.opacity(0.12),
-          lineWidth: m.active == p ? 2 : 1
-        ).allowsHitTesting(false)
-      )
-      .overlay(alignment: .topTrailing) {
-        HStack {
-          if shown != request && !failed { ProgressView().controlSize(.mini) }
-          Button {
-            if m.layout == .grid {
-              m.setLayout(p == .volume ? .volume : .single)
-              m.active = p
-            } else {
-              m.setLayout(.grid)
-            }
-          } label: {
-            Image(
-              systemName: m.layout == .grid
-                ? "arrow.up.left.and.arrow.down.right" : "square.grid.2x2"
-            ).padding(8)
-          }
-          .accessibilityLabel(m.layout == .grid ? tr("Expand pane", "화면 확대") : "MPR").buttonStyle(
-            .plain
-          ).disabled(!s.stack)
-        }.padding(5)
-      }
+    VStack(spacing: 0) {
+      if m.layout == .grid { paneHeader(request) }
+      imageArea(request)
     }
     .task(id: request) {
       guard !m.maskUnavailable else {
@@ -196,11 +147,14 @@ struct Viewport: View {
         return
       }
       if shown == request && !failed {
-        m.rendered[p] = request.index
+        if !p.projection && m.rendered[p] != request.index { m.rendered[p] = request.index }
         return
       }
       do {
-        if p.projection { try await Task.sleep(for: .milliseconds(65)) }
+        if p.projection && request.display.size == m.display.size {
+          try await Task.sleep(for: .milliseconds(65))
+        }
+        try Task.checkCancellation()
         let next = try await study.render(
           request.n, plane: p, index: request.index, display: request.display,
           sliceMask: m.sliceMask(p, request.index))
@@ -208,6 +162,11 @@ struct Viewport: View {
         guard key == request else { return }
         frame = next
         shown = request
+        #if DEBUG && os(macOS)
+          if p == .volume && m.sample && CommandLine.arguments.contains("--slow-preview") {
+            m.rendered[p] = request.index
+          }
+        #endif
         if !p.projection && m.rendered[p] != request.index { m.rendered[p] = request.index }
         failed = false
       } catch {
@@ -227,31 +186,233 @@ struct Viewport: View {
     .onChange(of: index) { _, _ in path = [] }
   }
 
-  private var labels: some View {
+  private func imageArea(_ request: RenderKey) -> some View {
+    GeometryReader { g in
+      let map = Mapping(size: g.size, series: s, plane: p, zoom: zoom, offset: offset)
+      ZStack {
+        Color.black
+        if let frame, !failed {
+          Image(decorative: frame.image, scale: 1).resizable().interpolation(.high)
+            .frame(width: map.rect.width, height: map.rect.height).position(
+              x: map.rect.midX, y: map.rect.midY)
+          if !p.projection && shown == request { overlays(map) }
+          OrientationMarkers(s: s, p: p)
+        } else if failed {
+          Text(tr("Rendering unavailable", "렌더링 불가")).foregroundStyle(.orange)
+        } else {
+          ProgressView().controlSize(.small)
+        }
+        if m.layout != .grid { labels(width: g.size.width) }
+      }
+      .clipped().contentShape(Rectangle())
+      #if os(macOS)
+        .background {
+          if !p.projection {
+            SliceWheel(onZoom: { delta, point in
+              magnify(zoom * exp(delta), at: point, size: g.size)
+            }) { delta in
+              guard !m.loading, !m.tool.editing || p == .axial else { return }
+              m.playing = false
+              m.active = p
+              m.step(delta, plane: p)
+            }
+          }
+        }
+      #endif
+      .gesture(drag(map))
+      .simultaneousGesture(
+        MagnifyGesture().onChanged { v in
+          if pinching == nil {
+            pinching = zoom
+            path = []
+          }
+          magnify(
+            (pinching ?? 1) * v.magnification,
+            at: CGPoint(x: v.startAnchor.x * g.size.width, y: v.startAnchor.y * g.size.height),
+            size: g.size)
+        }.onEnded { _ in pinching = nil }
+      )
+      .overlay(alignment: .topTrailing) {
+        if m.layout != .grid && s.stack {
+          HStack {
+            if shown != request && !failed { ProgressView().controlSize(.mini) }
+            expandButton
+          }.padding(5)
+        }
+      }
+    }
+  }
+
+  #if os(macOS)
+    private let target: CGFloat = 28
+  #else
+    private let target: CGFloat = 44
+  #endif
+
+  private var paneTitle: String {
+    p == .volume ? tr("3D Volume", "3D 볼륨") : p.title
+  }
+
+  private var expandButton: some View {
+    let grid = m.layout == .grid
+    let title = grid ? tr("Expand", "확대") + " " + paneTitle : tr("Return to MPR", "MPR로 돌아가기")
+    return Button {
+      if grid {
+        if p.projection {
+          m.setLayout(.volume)
+          m.active = p
+        } else {
+          m.showSlicePlane(p)
+        }
+      } else {
+        m.setLayout(.grid)
+      }
+    } label: {
+      Image(systemName: grid ? "arrow.up.left.and.arrow.down.right" : "square.grid.2x2")
+        .font(.system(size: 12, weight: .semibold))
+        .frame(width: 28, height: 28).viewerChrome(14)
+        .frame(width: target, height: target).contentShape(Rectangle())
+    }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+  }
+
+  private var positionText: String {
+    if p.projection {
+      let d = shown?.display ?? m.display
+      return "\(Int(d.yaw))° · \(Int(d.pitch))°"
+    }
+    return "\((shown?.index ?? index) + 1) / \(s.dims[p.axes[2]])"
+  }
+
+  private func paneHeader(_ request: RenderKey) -> some View {
+    let selected = m.currentPlane == p
+    return HStack(spacing: 4) {
+      Menu {
+        Section(paneTitle) {
+          Text(positionText)
+          if let visible = shown?.display, !p.projection {
+            Text("W \(fmt(visible.width))   L \(fmt(visible.center))")
+          }
+          Text(tr("Zoom", "확대") + "  \(Int(zoom * 100))%")
+        }
+        Section {
+          paneStep(-1)
+          paneStep(1)
+          if p.projection {
+            Button(tr("Reset camera", "카메라 초기화")) {
+              m.display.yaw = Display().yaw
+              m.display.pitch = Display().pitch
+            }
+          } else {
+            Button(tr("Middle slice", "가운데 단면")) {
+              m.movePane(p, by: s.middle[p.axes[2]] - index)
+            }.disabled(m.tool.editing && p != .axial)
+          }
+        }
+        Button(tr("Fit image", "영상 맞춤")) {
+          zoom = 1
+          offset = .zero
+        }
+        if !p.projection {
+          Toggle(tr("Crosshair", "십자선"), isOn: $m.crosshair)
+        }
+      } label: {
+        HStack(spacing: 5) {
+          if selected {
+            Image(systemName: "checkmark.circle.fill").imageScale(.small)
+          }
+          Text(paneTitle).font(.callout.weight(.semibold)).lineLimit(1)
+          Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+        }
+        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.82))
+        .padding(.horizontal, 4).frame(minHeight: target).contentShape(Rectangle())
+      }
+      .menuStyle(.borderlessButton).menuIndicator(.hidden)
+      .accessibilityLabel(paneTitle).accessibilityValue(positionText)
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .help(tr("Pane controls", "화면 조작"))
+      #if os(macOS)
+        .fixedSize(horizontal: true, vertical: false)
+      #else
+        .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+      #endif
+
+      Spacer(minLength: 0)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 3) {
+          paneStep(-1).labelStyle(.iconOnly)
+          Text(positionText).fixedSize()
+          paneStep(1).labelStyle(.iconOnly)
+        }.fixedSize()
+        Text(positionText).fixedSize()
+        Color.clear.frame(width: 0, height: 1)
+      }.font(.callout.monospacedDigit()).foregroundStyle(.white.opacity(0.86))
+      Spacer(minLength: 0)
+      if shown != request && !failed {
+        ProgressView().controlSize(.mini)
+      }
+      expandButton.layoutPriority(2)
+    }
+    .padding(.horizontal, 3).padding(.bottom, 3)
+    .background(.black)
+  }
+
+  private func paneStep(_ direction: Int) -> some View {
+    let back = direction < 0
+    let title =
+      p.projection
+      ? (back ? tr("Orbit left", "왼쪽 회전") : tr("Orbit right", "오른쪽 회전"))
+      : (back ? tr("Previous slice", "이전 단면") : tr("Next slice", "다음 단면"))
+    let icon =
+      p.projection
+      ? (back ? "rotate.left" : "rotate.right")
+      : (back ? "chevron.left" : "chevron.right")
+    return Button {
+      m.movePane(p, by: direction)
+    } label: {
+      Label(title, systemImage: icon)
+        .frame(width: target, height: target).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).help(title).accessibilityLabel(title)
+    .disabled(
+      (m.tool.editing && p != .axial)
+        || (!p.projection && (back ? index == 0 : index == s.dims[p.axes[2]] - 1)))
+  }
+
+  private func labels(width: CGFloat) -> some View {
     let visible = shown?.display ?? m.display
+    // Keep the mid-edge orientation markers clear in narrow MPR panes.
+    let narrow = width < 332 && !p.projection && s.stack
     return VStack(alignment: .leading) {
       HStack(spacing: 7) {
-        Circle().fill(p.tint).frame(width: 6, height: 6)
         Text(p.title).bold()
         if !p.projection {
           Text("\((shown?.index ?? index)+1) / \(s.dims[p.axes[2]])").monospacedDigit()
             .foregroundStyle(.secondary)
         }
-      }.padding(.horizontal, 9).padding(.vertical, 5).background(
-        .black.opacity(0.68), in: Capsule())
+      }.imageReadout()
+        .padding(.top, narrow ? 20 : 0)
       Spacer()
-      HStack {
-        if p.projection {
-          Text("\(Int(visible.yaw))°  /  \(Int(visible.pitch))°")
-        } else {
-          Text("W \(fmt(visible.width))   L \(fmt(visible.center))").padding(4).background(
-            .black.opacity(0.78), in: Capsule())
-        }
-        Spacer()
-        Text("\(Int(zoom*100))%").padding(4).background(.black.opacity(0.78), in: Capsule())
-      }.font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.78)).shadow(
-        color: .black, radius: 2)
-    }.font(.system(size: 12)).padding(10).allowsHitTesting(false)
+      let details =
+        p.projection
+        ? "\(Int(visible.yaw))°  /  \(Int(visible.pitch))°"
+        : "W \(fmt(visible.width))   L \(fmt(visible.center))"
+      let scale = "\(Int(zoom*100))%"
+      if !failed {
+        ViewThatFits(in: .horizontal) {
+          HStack {
+            Text(details).fixedSize().imageReadout()
+            Spacer(minLength: 4)
+            Text(scale).fixedSize().imageReadout()
+          }
+          VStack(alignment: .leading, spacing: 2) {
+            Text(details).fixedSize(horizontal: false, vertical: true)
+            Text(scale)
+          }.padding(5).background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 8))
+        }.font(.caption.monospacedDigit()).foregroundStyle(.white)
+          .padding(.bottom, narrow ? 20 : 0)
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+      .font(.system(size: 12)).padding(10).allowsHitTesting(false)
   }
 
   private func overlays(_ map: Mapping) -> some View {
@@ -315,7 +476,16 @@ struct Viewport: View {
       if p == .axial {
         for a in marks { draw(a.points.map(\.cg), a.kind, a.caption(s)) }
         if !pending.isEmpty { draw(pending, .angle, "") }
-        if m.tool.editing { draw(path, AnnotationKind(rawValue: m.tool.rawValue), "") }
+        if s.stack && m.spherical && (m.tool == .brush || m.tool == .erase) {
+          let center = map.view(path.last ?? current)
+          let rx = m.sphereRadius * map.rect.width / (map.w * s.spacing[0])
+          let ry = m.sphereRadius * map.rect.height / (map.h * s.spacing[1])
+          let ring = Path(
+            ellipseIn: CGRect(x: center.x - rx, y: center.y - ry, width: rx * 2, height: ry * 2))
+          c.stroke(ring, with: .color(m.tool == .erase ? .red : .mint), lineWidth: 1.6)
+        } else if m.tool.editing {
+          draw(path, AnnotationKind(rawValue: m.tool.rawValue), "")
+        }
       }
       if !m.playing, let a = roi.first, let b = roi.last {
         let x = map.view(a)
@@ -327,60 +497,104 @@ struct Viewport: View {
       }
     }.allowsHitTesting(false)
   }
+  private func magnify(_ proposed: Double, at point: CGPoint, size: CGSize) {
+    let next = max(0.3, min(12, proposed))
+    let scale = next / zoom
+    let x = point.x - size.width / 2
+    let y = point.y - size.height / 2
+    offset = CGSize(width: x + (offset.width - x) * scale, height: y + (offset.height - y) * scale)
+    zoom = next
+  }
+  private func orbit(_ delta: CGSize) {
+    m.display.yaw = (startDisplay.yaw + delta.width * 0.65).truncatingRemainder(dividingBy: 360)
+    m.display.pitch = max(-89, min(89, startDisplay.pitch - delta.height * 0.5))
+  }
   private func drag(_ map: Mapping) -> some Gesture {
-    DragGesture(minimumDistance: 0).onChanged { e in
-      guard pinching == nil else { return }
-      if path.isEmpty {
-        guard !m.tool.editing || p == .axial else { return }
-        guard
-          map.rect.contains(e.startLocation) || m.tool == .pan || m.tool == .window || p.projection
-        else { return }
-        if (m.tool.editing || m.tool == .probe) && (failed || shown != key || m.playing) { return }
-        startZoom = zoom
-        startOffset = offset
-        startDisplay = m.display
-        path = [map.voxel(e.startLocation)]
-        m.active = p
-        if p.projection { m.playing = false }
+    DragGesture(minimumDistance: 0)
+      .updating($dragging) { _, state, _ in state = true }
+      .onChanged { e in
+        guard pinching == nil else { return }
+        if path.isEmpty {
+          guard !m.tool.editing || p == .axial else { return }
+          guard
+            map.rect.contains(e.startLocation) || m.tool == .pan || m.tool == .window
+              || p.projection
+          else { return }
+          if (m.tool.editing || m.tool == .probe) && (failed || shown != key || m.playing) {
+            return
+          }
+          startZoom = zoom
+          startOffset = offset
+          lastOrbit = nil
+          startDisplay = m.display
+          path = [map.voxel(e.startLocation)]
+          m.active = p
+          if p.projection { m.playing = false }
+        }
+        let d = e.translation
+        let pt = map.voxel(e.location)
+        if m.tool == .pan {
+          offset = CGSize(width: startOffset.width + d.width, height: startOffset.height + d.height)
+        } else if m.tool == .zoom {
+          zoom = max(0.3, min(12, startZoom * exp(-d.height / 180)))
+        } else if m.tool == .window {
+          let k = max(0.01, startDisplay.width / 180)
+          m.display.width = max(1, startDisplay.width + d.width * k)
+          m.display.center = startDisplay.center - d.height * k
+        } else if p.projection {
+          guard hypot(d.width, d.height) > 3 else { return }
+          let now = ContinuousClock.now
+          if let lastOrbit, now - lastOrbit < .milliseconds(80) { return }
+          lastOrbit = now
+          orbit(d)
+        } else if m.tool == .locate {
+          m.xyz = p.locate(pt, in: m.xyz, dims: s.dims)
+        } else if s.stack && m.spherical && (m.tool == .brush || m.tool == .erase) {
+          path = [pt]
+        } else if path.count < 4096 && path.last != pt {
+          path.append(pt)
+        }
+      }.onEnded { e in
+        defer {
+          path = []
+          lastOrbit = nil
+        }
+        guard pinching == nil, !path.isEmpty else { return }
+        if p.projection, lastOrbit != nil {
+          orbit(e.translation)
+          return
+        }
+        if p.projection, m.tool == .locate, shown == key, !failed,
+          hypot(e.translation.width, e.translation.height) <= 3, map.rect.contains(e.location)
+        {
+          m.pick(
+            p, u: (e.location.x - map.rect.minX) / map.rect.width,
+            v: (e.location.y - map.rect.minY) / map.rect.height)
+          return
+        }
+        guard !path.isEmpty, !p.projection, !failed, shown == key else { return }
+        if m.tool == .probe, let a = path.first, let b = path.last {
+          m.read(a == b ? [a] : [a, b], plane: p)
+        } else if m.tool.editing && p == .axial && shown?.index == index {
+          m.edit(path)
+        }
       }
-      let d = e.translation
-      let pt = map.voxel(e.location)
-      if m.tool == .pan {
-        offset = CGSize(width: startOffset.width + d.width, height: startOffset.height + d.height)
-      } else if m.tool == .zoom {
-        zoom = max(0.3, min(12, startZoom * exp(-d.height / 180)))
-      } else if m.tool == .window {
-        let k = max(0.01, startDisplay.width / 180)
-        m.display.width = max(1, startDisplay.width + d.width * k)
-        m.display.center = startDisplay.center - d.height * k
-      } else if p.projection {
-        guard hypot(d.width, d.height) > 3 else { return }
-        m.display.yaw = (startDisplay.yaw + d.width * 0.65).truncatingRemainder(dividingBy: 360)
-        m.display.pitch = max(-89, min(89, startDisplay.pitch - d.height * 0.5))
-      } else if m.tool == .locate {
-        m.xyz = p.locate(pt, in: m.xyz, dims: s.dims)
-      } else if path.count < 4096 && path.last != pt {
-        path.append(pt)
-      }
-    }.onEnded { e in
-      defer { path = [] }
-      guard pinching == nil, !path.isEmpty else { return }
-      if p.projection, m.tool == .locate, shown == key, !failed,
-        hypot(e.translation.width, e.translation.height) <= 3, map.rect.contains(e.location)
-      {
-        m.pick(
-          p, u: (e.location.x - map.rect.minX) / map.rect.width,
-          v: (e.location.y - map.rect.minY) / map.rect.height)
-        return
-      }
-      guard !path.isEmpty, !p.projection, !failed, shown == key else { return }
-      if m.tool == .probe, let a = path.first, let b = path.last {
-        m.read(a == b ? [a] : [a, b], plane: p)
-      } else if m.tool.editing && p == .axial && shown?.index == index {
-        m.edit(path)
-      }
-    }
   }
 }
 
 func fmt(_ value: Double) -> String { String(format: abs(value) > 10 ? "%.0f" : "%.2f", value) }
+
+extension Studio {
+  func movePane(_ plane: Plane, by delta: Int) {
+    guard layout == .grid, series?.stack == true, !loading,
+      !tool.editing || plane == .axial
+    else { return }
+    playing = false
+    active = plane
+    if plane.projection {
+      display.yaw = (display.yaw + Double(delta) * 15).truncatingRemainder(dividingBy: 360)
+    } else {
+      step(delta, plane: plane)
+    }
+  }
+}

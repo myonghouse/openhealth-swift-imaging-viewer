@@ -27,40 +27,41 @@ struct SurfaceView: View {
   @State private var reset = 0
   var body: some View {
     ZStack(alignment: .topLeading) {
-      Color(red: 0.035, green: 0.05, blue: 0.075)
+      Color.black
       if let mesh {
-        SurfaceCanvas(
-          mesh: mesh, series: series, selection: selection, marker: marker, onPick: onPick,
-          wireframe: wireframe, orientation: view, reset: reset)
         VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 8) {
-            Label(tr("Surface", "표면"), systemImage: "cube.transparent")
-              .font(.headline)
-            Text(mesh.triangleCount.formatted() + tr(" triangles", " 삼각형"))
-              .font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Button {
-              reset += 1
-            } label: {
-              Image(systemName: "arrow.up.left.and.arrow.down.right")
-            }
-            .accessibilityLabel(tr("Fit surface", "표면 맞춤")).help(tr("Fit surface", "표면 맞춤"))
-          }
-          HStack(spacing: 8) {
-            Picker(tr("Orientation", "방향"), selection: $view) {
-              ForEach(SurfaceOrientation.allCases) { item in
-                Text(item.label).tag(item)
+          VStack(spacing: 8) {
+            HStack(spacing: 8) {
+              Label(tr("Surface", "표면"), systemImage: "cube.transparent")
+                .font(.headline)
+              Text(mesh.triangleCount.formatted() + tr(" triangles", " 삼각형"))
+                .font(.caption).foregroundStyle(.secondary)
+              Spacer()
+              Button {
+                reset += 1
+              } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
               }
+              .accessibilityLabel(tr("Fit surface", "표면 맞춤")).help(tr("Fit surface", "표면 맞춤"))
             }
-            #if os(iOS)
-              .pickerStyle(.menu)
-            #else
-              .pickerStyle(.segmented).frame(maxWidth: 290)
-            #endif
-            Toggle(tr("Wireframe", "와이어프레임"), isOn: $wireframe).toggleStyle(.button)
-            Spacer()
-          }
-          Spacer()
+            HStack(spacing: 8) {
+              Picker(tr("Orientation", "방향"), selection: $view) {
+                ForEach(SurfaceOrientation.allCases) { item in
+                  Text(item.label).tag(item)
+                }
+              }
+              #if os(iOS)
+                .pickerStyle(.menu)
+              #else
+                .pickerStyle(.segmented).frame(maxWidth: 290)
+              #endif
+              Toggle(tr("Wireframe", "와이어프레임"), isOn: $wireframe).toggleStyle(.button)
+              Spacer()
+            }
+          }.padding(12).viewerChrome().frame(maxWidth: 520)
+          SurfaceCanvas(
+            mesh: mesh, series: series, selection: selection, marker: marker, onPick: onPick,
+            wireframe: wireframe, orientation: view, reset: reset)
           #if os(macOS)
             Text(
               tr(
@@ -69,7 +70,7 @@ struct SurfaceView: View {
             )
             .font(.caption).foregroundStyle(.secondary)
           #endif
-        }.padding(14)
+        }.padding(8)
       } else if let failure {
         ContentUnavailableView(
           tr("Surface unavailable", "표면을 표시할 수 없습니다"),
@@ -78,7 +79,7 @@ struct SurfaceView: View {
         ProgressView(tr("Preparing surface…", "표면 준비 중…")).frame(
           maxWidth: .infinity, maxHeight: .infinity)
       }
-    }.preferredColorScheme(.dark)
+    }.environment(\.colorScheme, .dark)
       .task(id: data) {
         mesh = nil
         failure = nil

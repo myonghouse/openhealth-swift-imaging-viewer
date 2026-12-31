@@ -10,10 +10,18 @@
 		25F44178FE89763CDC92E364 /* MobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2093C42B5650DD59F3341EB0 /* MobileApp.swift */; };
 		28490521610D410E12A7370B /* SurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10AB4E93F64288A9ED3F0DC2 /* SurfaceView.swift */; };
 		36F167106441A15FF319389D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 21B1D084736C6722B5C8F2CC /* Assets.xcassets */; };
+		54DFB6926BD3D76234106601 /* Embedded.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7216FA4B73A332CA23127C /* Embedded.swift */; };
 		5AA4EA29311970BAD420850B /* Inspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B2CD3C64FBFCC27D74DB0B /* Inspector.swift */; };
+		6649EC2B4C8AE475F6BB97E9 /* StudyMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED37E30100CCBF2B912B373 /* StudyMovie.swift */; };
+		66E444E0B394B39C78D8FDEB /* AnalysisPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A68241BBB51945FEC6A9D32A /* AnalysisPanel.swift */; };
+		6716DA83D0EF8285E631CEC0 /* FileTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B057053BB0205639E5B516 /* FileTools.swift */; };
+		672E9EEAFD3E7D80AF9471A9 /* Lightbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC49FF614FDA64905D9AFC6C /* Lightbox.swift */; };
+		6A37F03AA53B74ADF46B66CA /* Atlas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799EEBD7BCFB4E9FAEB4C2A7 /* Atlas.swift */; };
 		71F50C9379A35766480AFD73 /* Find.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A19690CCF621EDC1176323 /* Find.swift */; };
+		794560F96667185AEDED4D46 /* atlas in Resources */ = {isa = PBXBuildFile; fileRef = 53608239E74F0AE6B748B477 /* atlas */; };
 		8A415F041C9530103F806C4A /* Compare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ACA00D5247A3D7D3DBCF011 /* Compare.swift */; };
 		90DF9D3A3BFB9817FC469035 /* Common.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CEE66ADED7847F7B0714CD8 /* Common.swift */; };
+		915EC504605FB0F23C178406 /* WorkstationTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F984DA9039015CCB88D50A3 /* WorkstationTools.swift */; };
 		C456C5258404F90788F36728 /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F4AEEA522A0973E7BF49E9 /* Viewport.swift */; };
 		DF2550BE5AFE37F310F77268 /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86ABB73856596F4A7484AFAA /* Studio.swift */; };
 		EA70C7C3430AA6DDA99205CF /* SeriesBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04B4C0593642BC5B5740645F /* SeriesBrowser.swift */; };
@@ -25,13 +33,21 @@
 		04B4C0593642BC5B5740645F /* SeriesBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeriesBrowser.swift; sourceTree = "<group>"; };
 		10AB4E93F64288A9ED3F0DC2 /* SurfaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfaceView.swift; sourceTree = "<group>"; };
 		19BE97C2D92A14ABE78A562D /* openhealth-swift-imaging-viewer */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "openhealth-swift-imaging-viewer"; path = ..; sourceTree = SOURCE_ROOT; };
+		1F984DA9039015CCB88D50A3 /* WorkstationTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkstationTools.swift; sourceTree = "<group>"; };
 		2093C42B5650DD59F3341EB0 /* MobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileApp.swift; sourceTree = "<group>"; };
 		21B1D084736C6722B5C8F2CC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		4ED37E30100CCBF2B912B373 /* StudyMovie.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyMovie.swift; sourceTree = "<group>"; };
+		53608239E74F0AE6B748B477 /* atlas */ = {isa = PBXFileReference; lastKnownFileType = folder; name = atlas; path = ../imaging/public/atlas; sourceTree = SOURCE_ROOT; };
 		5CEE66ADED7847F7B0714CD8 /* Common.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Common.swift; sourceTree = "<group>"; };
+		64B057053BB0205639E5B516 /* FileTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTools.swift; sourceTree = "<group>"; };
 		6F318A4BF4EFA1C18F53D7B6 /* OpenHealthMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OpenHealthMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		799EEBD7BCFB4E9FAEB4C2A7 /* Atlas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Atlas.swift; sourceTree = "<group>"; };
 		86ABB73856596F4A7484AFAA /* Studio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
 		9ACA00D5247A3D7D3DBCF011 /* Compare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Compare.swift; sourceTree = "<group>"; };
+		A68241BBB51945FEC6A9D32A /* AnalysisPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisPanel.swift; sourceTree = "<group>"; };
 		A9F4AEEA522A0973E7BF49E9 /* Viewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewport.swift; sourceTree = "<group>"; };
+		BA7216FA4B73A332CA23127C /* Embedded.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Embedded.swift; sourceTree = "<group>"; };
+		BC49FF614FDA64905D9AFC6C /* Lightbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lightbox.swift; sourceTree = "<group>"; };
 		E2A19690CCF621EDC1176323 /* Find.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Find.swift; sourceTree = "<group>"; };
 		EBED354003245F4F01A3A923 /* MobileFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileFiles.swift; sourceTree = "<group>"; };
 		F4B2CD3C64FBFCC27D74DB0B /* Inspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inspector.swift; sourceTree = "<group>"; };
@@ -52,6 +68,7 @@
 		3863620AD7FAF16E8EBBBC78 /* openhealth-swift-imaging-viewer */ = {
 			isa = PBXGroup;
 			children = (
+				D195499003ABB282977AF868 /* imaging */,
 				D7F5684696422E5F3F7DB9CD /* Sources */,
 			);
 			name = "openhealth-swift-imaging-viewer";
@@ -97,16 +114,39 @@
 		ABAA4893553BF3C61894BC97 /* ImagingViewer */ = {
 			isa = PBXGroup;
 			children = (
+				A68241BBB51945FEC6A9D32A /* AnalysisPanel.swift */,
+				799EEBD7BCFB4E9FAEB4C2A7 /* Atlas.swift */,
 				5CEE66ADED7847F7B0714CD8 /* Common.swift */,
 				9ACA00D5247A3D7D3DBCF011 /* Compare.swift */,
+				BA7216FA4B73A332CA23127C /* Embedded.swift */,
+				64B057053BB0205639E5B516 /* FileTools.swift */,
 				E2A19690CCF621EDC1176323 /* Find.swift */,
 				F4B2CD3C64FBFCC27D74DB0B /* Inspector.swift */,
+				BC49FF614FDA64905D9AFC6C /* Lightbox.swift */,
 				04B4C0593642BC5B5740645F /* SeriesBrowser.swift */,
 				86ABB73856596F4A7484AFAA /* Studio.swift */,
+				4ED37E30100CCBF2B912B373 /* StudyMovie.swift */,
 				10AB4E93F64288A9ED3F0DC2 /* SurfaceView.swift */,
 				A9F4AEEA522A0973E7BF49E9 /* Viewport.swift */,
+				1F984DA9039015CCB88D50A3 /* WorkstationTools.swift */,
 			);
 			path = ImagingViewer;
+			sourceTree = "<group>";
+		};
+		AC31086E44CCD7A036CB06D3 /* public */ = {
+			isa = PBXGroup;
+			children = (
+				53608239E74F0AE6B748B477 /* atlas */,
+			);
+			path = public;
+			sourceTree = "<group>";
+		};
+		D195499003ABB282977AF868 /* imaging */ = {
+			isa = PBXGroup;
+			children = (
+				AC31086E44CCD7A036CB06D3 /* public */,
+			);
+			path = imaging;
 			sourceTree = "<group>";
 		};
 		D7F5684696422E5F3F7DB9CD /* Sources */ = {
@@ -179,6 +219,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				36F167106441A15FF319389D /* Assets.xcassets in Resources */,
+				794560F96667185AEDED4D46 /* atlas in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -189,16 +230,23 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				66E444E0B394B39C78D8FDEB /* AnalysisPanel.swift in Sources */,
+				6A37F03AA53B74ADF46B66CA /* Atlas.swift in Sources */,
 				90DF9D3A3BFB9817FC469035 /* Common.swift in Sources */,
 				8A415F041C9530103F806C4A /* Compare.swift in Sources */,
+				54DFB6926BD3D76234106601 /* Embedded.swift in Sources */,
+				6716DA83D0EF8285E631CEC0 /* FileTools.swift in Sources */,
 				71F50C9379A35766480AFD73 /* Find.swift in Sources */,
 				5AA4EA29311970BAD420850B /* Inspector.swift in Sources */,
+				672E9EEAFD3E7D80AF9471A9 /* Lightbox.swift in Sources */,
 				25F44178FE89763CDC92E364 /* MobileApp.swift in Sources */,
 				FC5D78777F1E2BF44BA51878 /* MobileFiles.swift in Sources */,
 				EA70C7C3430AA6DDA99205CF /* SeriesBrowser.swift in Sources */,
 				DF2550BE5AFE37F310F77268 /* Studio.swift in Sources */,
+				6649EC2B4C8AE475F6BB97E9 /* StudyMovie.swift in Sources */,
 				28490521610D410E12A7370B /* SurfaceView.swift in Sources */,
 				C456C5258404F90788F36728 /* Viewport.swift in Sources */,
+				915EC504605FB0F23C178406 /* WorkstationTools.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -7,6 +7,7 @@ stage=$(mktemp -d "$PWD/dist/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/OpenHealth Imaging.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/AppIcon.iconset"
+cp -R "imaging/public/atlas" "$app/Contents/Resources/"
 plutil -lint Resources/Info.plist
 cp Resources/Info.plist "$app/Contents/"
 swift scripts/icon.swift "$stage/AppIcon.iconset"

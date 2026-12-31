@@ -16,7 +16,7 @@ Native Liquid Glass is applied to controls on iOS, iPadOS and macOS 26 and later
 
 ## Review a study
 
-Open files or a folder with **⌘O**, or drag them into the window. The viewer starts with synthetic CT, PET, X-ray, MR and angiography examples. Use **Sample studies** for the follow-up CT pair. The interface follows the system language in English and Korean.
+Open files or a folder with **⌘O**, or drag them into the window. The viewer starts with synthetic CT, PET, X-ray, MR and angiography examples. Use **Studies** for the follow-up CT pair. The interface follows the system language in English and Korean.
 
 - Choose a series, then scroll or use the arrow keys to step through slices. Click or drag the crosshair to navigate linked planes. Use the play button for frame playback.
 - Drag with the window tool to change width and level. Choose a CT preset or automatic window. Compatible series offer a fusion control. MPR, slab projections, MIP and 3D require suitable stack geometry.
@@ -25,6 +25,25 @@ Open files or a folder with **⌘O**, or drag them into the window. The viewer s
 - Select the measured pixel value for the full ROI statistics, including minimum and maximum, or to clear the measurement.
 - Use the probe for a pixel value or drag a circular ROI for mean, standard deviation and count. Distance and area use pixel units when calibration is unavailable.
 - Choose **Surface** to orbit a threshold or mask surface, inspect its wireframe and export a binary STL. The surface uses the local volume grid.
+
+## Atlas, 3D editing and video
+
+- Open **Anatomy atlas** from the Mac toolbar or the mobile Open menu. Toggle anatomical layers, search for a structure, isolate it and orbit or zoom. The bundled [Z-Anatomy reference](imaging/public/atlas/NOTICE.txt) is separate from patient data. The GLB adaptation and its rendered illustrations are CC BY-SA 4.0 with upstream BodyParts3D attribution. See the atlas info button for credits.
+- For a spatial stack choose the mask brush or eraser, then **3D sphere**. Adjust the radius in millimeters. Release on the axial image or apply at the crosshair. A single undo reverses the whole sphere. Saving a volume stroke uses version 2 of the edits format. This viewer also reads version 1.
+- Open an encapsulated MP4 DICOM file or select a video in a mixed study. Native playback controls use an in-memory stream. Supported codecs depend on AVFoundation. Video does not expose spatial editing or cited-frame navigation.
+
+## Workstation tools on Mac
+
+- **File → Add prior study** appends local studies without replacing existing edits. Check the patient and modality before using Compare.
+- **Viewer → Browse folder** indexes up to 100,000 files and opens one group at a time. Check the unclassified count. Select a DICOMDIR file directly to follow its local references. The 4,096-file load limit still applies per open.
+- **Viewer → Viewer shortcuts** assigns Control–Shift–Command or Control–Option letters to tools, analysis, playback, crosshairs and volume. Picking a used key swaps assignments. Pinch or Option-scroll over a slice to zoom around the pointer.
+- **Display** offers VOI functions, color adjustments, range-limited MIP and a ray-cast or mesh volume. Mesh lighting, smoothing and wireframe affect the viewport. The separate Surface workspace controls its own STL.
+- **Edits** lets you revise point coordinates and translate a mark in one undo step. **Stats** summarizes source pixels across an axial interval. A box, inscribed ellipse or closed freehand polygon (3–256 points) uses the same pixel coordinates on each slice. ROI means include the entire region. Counts in range use inclusive thresholds initialized from the volume. Preview the first slice, export CSV, or use two or more spatial slices for local ROI volume and STL. STL coordinates are local to the cropped grid.
+- Export the source axial frame as scalar Float32 little-endian or RGB8 RAW, grayscale value text, or PGM using the series window. **DICOM file tools** uses a separate file selection for ZIP, MP4 or PDF extraction and editing a top-level text tag in a new copy. It preserves other identifiers. Never treat this as anonymization.
+
+## Embed on macOS
+
+Link the SwiftPM product `ImagingViewerUI` and import `ImagingViewer`. Present `EmbeddedImagingViewer()` for independent local files. For a chart, call `WorkstationStudy.load(study:series:instances:frame:fetch:)` with verified UIDs and an authenticated byte provider, then present `EmbeddedImagingViewer(source:)` using a sheet keyed by the result ID. A frame is one-based and requires one SOP instance. Cancel pending work and dismiss on patient or session change. The host owns access control.
 
 ## Desktop reading tools
 
@@ -85,4 +104,4 @@ The Build workflow creates an ad hoc signed universal ZIP with `bash scripts/pac
 
 ## Scope
 
-This preview is for evaluation with synthetic or appropriately authorized data. It has no clinical validation or diagnostic clearance. Check skipped files and calibration before interpreting measurements. Imports are limited to 4,096 files and 128 MiB per file, with additional decoder and editing memory limits. Encapsulated video playback, PACS networking and DICOM SEG/SR export are outside this release. No server or remote analysis service is required.
+This preview is for evaluation with synthetic or appropriately authorized data. It has no clinical validation or diagnostic clearance. Check skipped files and calibration before interpreting measurements. Imports are limited to 4,096 files and 128 MiB per file, with additional decoder and editing memory limits. Standalone PACS networking and DICOM SEG/SR export are outside this release. No server or remote analysis service is required.

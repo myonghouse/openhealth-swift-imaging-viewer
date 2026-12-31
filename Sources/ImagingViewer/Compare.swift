@@ -60,9 +60,9 @@ struct Compare: View {
         ) {
           ForEach(m.comparisons, id: \.self) { i in
             let row = study.catalog.series[i]
-            Text("#\(i+1)   \(row.date ?? "")   \(row.label)").tag(i)
+            Text("#\(i+1)   \(row.date ?? "")   \(m.seriesTitle(i))").tag(i)
           }
-        }.padding(.horizontal, 10).frame(height: 42)
+        }.padding(.horizontal, 12).frame(height: 38).viewerChrome().padding(.vertical, 2)
         GeometryReader { g in
           let shift = CGSize(width: pan.width + drag.width, height: pan.height + drag.height)
           ZStack {
@@ -107,7 +107,7 @@ struct Compare: View {
               if let shown, shown.study == request.study, shown.n == request.n {
                 Text("W \(fmt(shown.display.width))  L \(fmt(shown.display.center))").font(
                   .caption.monospacedDigit()
-                ).padding(6).background(.black.opacity(0.7))
+                ).imageReadout()
               }
             }
             #if os(macOS)
@@ -127,6 +127,7 @@ struct Compare: View {
         }
         .onDisappear { m.comparisonPending = false }
         .task(id: request) {
+          guard !Task.isCancelled else { return }
           m.comparisonPending = linked
           defer { if !Task.isCancelled { m.comparisonPending = false } }
           do {
@@ -145,34 +146,45 @@ struct Compare: View {
           }
         }
         HStack {
-          Toggle(tr("Link %", "비율 연동"), isOn: $linked).help(
-            tr(
-              "Matches relative slice positions only. No registration.",
-              "단면 순서 비율만 연결하며 해부학적 위치 정합은 하지 않습니다.")
-          )
+          #if os(iOS)
+            Menu {
+              Toggle(tr("Link %", "비율 연동"), isOn: $linked)
+              Toggle(tr("Series W/L", "원래 창"), isOn: $useSeriesWindow)
+            } label: {
+              Label(tr("Compare", "비교"), systemImage: linked ? "link" : "slider.horizontal.3")
+                .comparisonTarget()
+            }
+          #else
+            Toggle(tr("Link %", "비율 연동"), isOn: $linked).help(
+              tr(
+                "Matches relative slice positions only. No registration.",
+                "단면 순서 비율만 연결하며 해부학적 위치 정합은 하지 않습니다.")
+            )
+            Toggle(tr("Series W/L", "원래 창"), isOn: $useSeriesWindow)
+          #endif
+          Spacer()
+          Button {
+            zoom = max(1, zoom - 0.5)
+          } label: {
+            Image(systemName: "minus.magnifyingglass").comparisonTarget()
+          }
+          Button {
+            zoom = 1
+          } label: {
+            Text("\(Int(zoom*100))%").comparisonTarget()
+          }
+          Button {
+            zoom = min(6, zoom + 0.5)
+          } label: {
+            Image(systemName: "plus.magnifyingglass").comparisonTarget()
+          }
+        }.font(.caption).padding(.horizontal, 8).comparisonRow()
           .onChange(of: linked) { old, new in
             if old && !new {
               index = Self.synchronizedIndex(m.xyz[2], from: m.series?.dims[2] ?? 1, to: s.dims[2])
             }
           }
-          Toggle(tr("Series W/L", "원래 창"), isOn: $useSeriesWindow)
-          Spacer()
-          Button {
-            zoom = max(1, zoom - 0.5)
-          } label: {
-            Image(systemName: "minus.magnifyingglass")
-          }
-          Button {
-            zoom = 1
-          } label: {
-            Text("\(Int(zoom*100))%")
-          }
-          Button {
-            zoom = min(6, zoom + 0.5)
-          } label: {
-            Image(systemName: "plus.magnifyingglass")
-          }
-        }.controlSize(.small).font(.caption).padding(.horizontal, 8).frame(height: 32)
+
         HStack {
           if linked {
             Text(tr("Relative only · not registered", "상대 순서 · 위치 정합 없음")).foregroundStyle(.yellow)
@@ -192,8 +204,10 @@ struct Compare: View {
 /// Observe the wheel only over this viewport and leave scrolling in other panes intact.
 #if os(macOS)
   struct SliceWheel: NSViewRepresentable {
+    var onZoom: ((Double, CGPoint) -> Void)? = nil
     let action: (Int) -> Void
     final class Wheel: NSView {
+      var zoomAt: ((Double, CGPoint) -> Void)?
       var handle: ((Int) -> Void)?
       var monitor: Any?
       var remainder = 0.0
@@ -210,6 +224,19 @@ struct Compare: View {
             window.attachedSheet == nil,
             self.bounds.contains(self.convert(event.locationInWindow, from: nil))
           else { return event }
+          if event.phase == .began { self.remainder = 0 }
+          if event.modifierFlags.contains(.option), let zoomAt = self.zoomAt {
+            let point = self.convert(event.locationInWindow, from: nil)
+            zoomAt(
+              max(
+                -0.4,
+                min(0.4, event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.008 : 0.10))),
+              CGPoint(x: point.x, y: self.bounds.height - point.y))
+            self.remainder = 0
+            return nil
+          }
+          guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+          else { return event }
           self.remainder += event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 18 : 1)
           let delta = Int(self.remainder)
           if delta != 0 {
@@ -222,7 +249,10 @@ struct Compare: View {
       deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
     func makeNSView(context: Context) -> Wheel { Wheel() }
-    func updateNSView(_ nsView: Wheel, context: Context) { nsView.handle = action }
+    func updateNSView(_ nsView: Wheel, context: Context) {
+      nsView.handle = action
+      nsView.zoomAt = onZoom
+    }
   }
 
 #endif

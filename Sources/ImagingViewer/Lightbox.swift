@@ -64,22 +64,24 @@ struct Lightbox: View {
       mask: m.maskVersion, unavailable: m.maskUnavailable, pending: m.maskPending)
     return VStack(spacing: 10) {
       GeometryReader { geometry in
-        let height = max(90, (geometry.size.height - CGFloat(columns - 1) * 5) / CGFloat(columns))
+        let height = max(90, (geometry.size.height - CGFloat(columns - 1) * 10) / CGFloat(columns))
         ScrollView {
           LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: columns), spacing: 5
+            columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns),
+            spacing: 10
           ) {
             ForEach(range, id: \.self) { index in
-              tile(series, index, request).frame(height: height)
+              tile(series, index, request).imageTile(radius: 14).frame(height: height)
             }
           }
         }
       }
     }
     .padding(10)
-    .background(Color.black)
+    .background(Color(white: 0.055))
     .safeAreaInset(edge: .top, spacing: 0) {
-      controls(series, range, center).background(.bar)
+      controls(series, range, center).viewerChrome(22).padding(.horizontal, 10).padding(
+        .vertical, 6)
     }
     .task(id: request) {
       frames = [:]
@@ -109,7 +111,7 @@ struct Lightbox: View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 3) {
         Text(tr("Axial contact sheet", "축상 연속 단면")).font(.headline)
-        Text("#\(m.seriesIndex + 1) · \(series.modality) · \(series.label)")
+        Text("#\(m.seriesIndex + 1) · \(series.modality) · \(m.seriesTitle(m.seriesIndex))")
           .font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
       Spacer(minLength: 8)
@@ -174,7 +176,9 @@ struct Lightbox: View {
             HStack {
               Text("\(index + 1) / \(series.dims[2])").monospacedDigit()
               Spacer()
-              if index == m.xyz[2] { Image(systemName: "scope").foregroundStyle(Color.accent) }
+              if index == m.xyz[2] {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.white).imageReadout()
+              }
             }
             Spacer()
             HStack {
@@ -186,11 +190,6 @@ struct Lightbox: View {
           .shadow(color: .black, radius: 2)
         }.clipped()
       }
-      .overlay(
-        Rectangle().strokeBorder(
-          index == m.xyz[2] ? Color.accent : .white.opacity(0.18),
-          lineWidth: index == m.xyz[2] ? 2 : 1)
-      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

@@ -28,6 +28,7 @@ public struct Series: Decodable, Sendable {
   public let label, modality, reference: String
   public let dims: [Int], spacing, window: [Double], axes: [[String]]
   public let tags: [String: String], stack, calibrated, video, portable, color, cine: Bool
+  public let hasLut: Bool?
   public let subject: Int?
   public let unit, date: String?
   public let fps: Double?, peers: [Int], windows: [[Double]]
@@ -47,6 +48,10 @@ public struct Display: Equatable, Sendable {
     pitch = 10.0, opacity = 0.81
   public var invert = false, hot = false, segment = false
   public var slab = 0, projection = "max", sharpen = 0.0
+  public var brightness = 0.0, contrast = 1.0, saturation = 1.0, patientOrientation = false
+  public var firstSlice = 0, lastSlice: Int?, clipAxis = -1, clipPercent = 50
+  public var mesh = false, wire = false, rangeMIP = false, smooth = 2, light = 1.0
+  public var voi = ""
   public var size = 420, peer: Int?, blend = 0.5, ceiling = 8.0
   public init() {}
 }
@@ -77,7 +82,7 @@ public struct Frame: Sendable {
 
 public struct Study: Sendable {
   public let catalog: Catalog
-  private let session: ImagingSession
+  let session: ImagingSession
   public let id = UUID()
   private let sources: Set<URL>
   public func isSource(_ url: URL) -> Bool {
@@ -103,6 +108,21 @@ public struct Study: Sendable {
   public static func open(_ roots: [URL], progress: @Sendable (Int, Int) -> Void = { _, _ in })
     async throws -> Study
   {
+    let files = try await collect(roots)
+    let session = try ImagingSession()
+    let list = files.sorted { $0.path < $1.path }
+    for (i, url) in list.enumerated() {
+      try Task.checkCancellation()
+      let data = try Data(contentsOf: url, options: .mappedIfSafe)
+      guard data.count <= 128 * 1024 * 1024 else { throw ViewerError.limit }
+      _ = try await session.execute(#"{"op":"add"}"#, bytes: data)
+      if i % 8 == 0 || i + 1 == list.count { progress(i + 1, list.count) }
+    }
+    try Task.checkCancellation()
+    return try Study(
+      session, data: await session.execute(#"{"op":"catalog"}"#), files: files.union(roots))
+  }
+  private static func collect(_ roots: [URL]) async throws -> Set<URL> {
     let manager = FileManager.default
     var files = Set<URL>()
     let keys: Set<URLResourceKey> = [
@@ -135,29 +155,58 @@ public struct Study: Sendable {
           try append(url)
         }
         if let readFailure { throw readFailure }
+      } else if root.lastPathComponent.uppercased() == "DICOMDIR" {
+        for file in try await DICOMFiles.directory(root) { try append(file) }
       } else {
         try append(root)
       }
     }
     guard !files.isEmpty else { throw ViewerError.empty }
-    let session = try ImagingSession()
-    let list = files.sorted { $0.path < $1.path }
-    for (i, url) in list.enumerated() {
-      try Task.checkCancellation()
-      let data = try Data(contentsOf: url, options: .mappedIfSafe)
-      guard data.count <= 128 * 1024 * 1024 else { throw ViewerError.limit }
-      _ = try await session.execute(#"{"op":"add"}"#, bytes: data)
-      if i % 8 == 0 || i + 1 == list.count { progress(i + 1, list.count) }
-    }
-    try Task.checkCancellation()
-    return try Study(session, data: await session.execute(#"{"op":"catalog"}"#), files: files)
+    return files
   }
-  private func run(_ body: [String: Any]) async throws -> Data {
+  /// Append-only engine transaction. Previously published indices remain stable.
+  package func addingHistory(_ urls: [URL]) async throws -> Study {
+    let files = try await Self.collect(urls)
+    let data = try await session.appendHistory(
+      files.sorted { $0.path < $1.path }, expectedCount: catalog.series.count)
+    return try Study(session, data: data, files: sources.union(files).union(urls))
+  }
+  func run(_ body: [String: Any]) async throws -> Data {
     try Task.checkCancellation()
     let command = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
     let result = try await session.execute(command)
     try Task.checkCancellation()
     return result
+  }
+  private func renderRequest(_ n: Int, _ plane: Plane, _ index: Int, _ d: Display) -> [String: Any]
+  {
+    var c: [String: Any] = [
+      "op": "render", "series": n, "plane": plane.rawValue, "index": index, "center": d.center,
+      "width": d.width, "invert": d.invert, "size": d.size, "yaw": d.yaw, "pitch": d.pitch,
+      "opacity": d.opacity, "threshold": d.threshold, "upper": d.upper, "segmented": d.segment,
+    ]
+    if plane.projection {
+      c["patient_orientation"] = d.patientOrientation
+      c["start"] = d.firstSlice
+      if let last = d.lastSlice { c["end"] = last }
+    }
+    if catalog.series[n].color && !d.segment {
+      c["color_adjust"] = [d.brightness, d.contrast, d.saturation]
+    }
+    if !d.voi.isEmpty { c["voi"] = d.voi }
+    if plane == .mip {
+      c["hot"] = d.hot
+      c["mip_range"] = d.rangeMIP
+    }
+    if plane == .volume && d.mesh {
+      c["plane"] = "mesh"
+      c["smooth"] = d.smooth
+      c["stride"] = 2
+      c["light"] = d.light
+      c["wire"] = d.wire
+      if d.clipAxis >= 0 { c["clip"] = [d.clipAxis, d.clipPercent] }
+    }
+    return c
   }
   public func render(_ n: Int, plane: Plane, index: Int, display d: Display, sliceMask: Data? = nil)
     async throws -> Frame
@@ -165,12 +214,7 @@ public struct Study: Sendable {
     guard catalog.series.indices.contains(n) else { throw ViewerError.invalid }
     let s = catalog.series[n]
     let axes = plane.axes
-    var c: [String: Any] = [
-      "op": "render", "series": n, "plane": plane.rawValue, "index": index, "center": d.center,
-      "width": d.width, "invert": d.invert, "size": d.size, "yaw": d.yaw, "pitch": d.pitch,
-      "opacity": d.opacity, "threshold": d.threshold, "upper": d.upper, "segmented": d.segment,
-    ]
-    if plane == .mip { c["hot"] = d.hot }
+    var c = renderRequest(n, plane, index, d)
     if !plane.projection && !d.segment && !s.color {
       c["hot"] = d.hot
       c["sharpen"] = d.sharpen
@@ -221,7 +265,8 @@ public struct Study: Sendable {
   }
   public func replaceAxialMask(_ pixels: Data, series: Int, index: Int) async throws {
     try Task.checkCancellation()
-    _ = try await session.replaceSegmentationPlane(pixels, series: series, plane: .axial, index: index)
+    _ = try await session.replaceSegmentationPlane(
+      pixels, series: series, plane: .axial, index: index)
   }
   public func clearMask(_ n: Int) async throws { try await session.clearSegmentation(series: n) }
   public func mask(_ data: Data, series: Int) async throws {
@@ -284,69 +329,68 @@ extension Study {
     else { throw ViewerError.geometry }
     let s = catalog.series[n]
     guard !d.segment || mask?.dimensions == s.dims else { throw ViewerError.invalid }
-    let spacing = SIMD3<Float>(Float(s.spacing[0]), Float(s.spacing[1]), Float(s.spacing[2]))
-    let dims = SIMD3<Float>(Float(s.dims[0]), Float(s.dims[1]), Float(s.dims[2]))
-    let extent = dims * spacing
-    let span = sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z)
-    let scale = span * 0.79 / Float(d.size)
-    let yaw = Float(d.yaw) * (.pi / 180)
-    let pitch = Float(d.pitch) * (.pi / 180)
-    let right = SIMD3<Float>(cos(yaw), -sin(yaw), 0)
-    let forward = SIMD3<Float>(sin(yaw) * cos(pitch), cos(yaw) * cos(pitch), -sin(pitch))
-    let down = SIMD3<Float>(-sin(pitch) * sin(yaw), -sin(pitch) * cos(yaw), -cos(pitch))
-    let dir = forward / spacing
-    let du = (Float(Int(u * Double(d.size))) + 0.5 - Float(d.size) * 0.5) * scale
-    let dv = (Float(Int(v * Double(d.size))) + 0.5 - Float(d.size) * 0.5) * scale
-    let origin = dims * 0.5 + (right * du + down * dv) / spacing
-    let step = max(min(spacing.x, spacing.y, spacing.z) * 0.72, span / 1152)
-    guard span.isFinite, step > 0 else { throw ViewerError.geometry }
-    var t = -span
-    var stop = span
-    for k in 0..<3 {
-      if abs(dir[k]) < 1e-8 {
-        if origin[k] < 0 || origin[k] >= dims[k] { return nil }
-      } else {
-        let a = -origin[k] / dir[k]
-        let b = (dims[k] - origin[k]) / dir[k]
-        t = max(t, min(a, b))
-        stop = min(stop, max(a, b))
-      }
+    var request = renderRequest(n, plane, 0, d)
+    request["op"] = "pick"
+    request["points"] = [[Int(u * Double(d.size)), Int(v * Double(d.size))]]
+    guard let hit = try JSONDecoder().decode([Int]?.self, from: await run(request)) else {
+      return nil
     }
-    var peak = -Float.infinity
-    var best: GridPoint?
-    var lastZ = -1
-    var bytes = Data()
-    while t < stop {
+    guard hit.count == 3, hit.indices.allSatisfy({ (0..<s.dims[$0]).contains(hit[$0]) }) else {
+      throw ViewerError.geometry
+    }
+    return GridPoint(hit[0], hit[1], hit[2])
+  }
+}
+
+extension Study {
+  /// Verified, sequential ingestion for DICOMweb. No temporary study or chart identifier is written.
+  public static func verifiedSeries(
+    study: String, series: String, instances: [String],
+    fetch: @MainActor (String) async throws -> Data
+  ) async throws -> Study {
+    guard !instances.isEmpty, instances.count <= 4096, Set(instances).count == instances.count,
+      !study.isEmpty, !series.isEmpty
+    else { throw ViewerError.invalid }
+    let session = try ImagingSession()
+    var total = 0
+    for instance in instances {
       try Task.checkCancellation()
-      let position = origin + dir * t
-      func coord(_ k: Int) -> Int { max(0, min(s.dims[k] - 1, Int(position[k]))) }
-      let x = coord(0)
-      let y = coord(1)
-      let z = coord(2)
-      let offset = y * s.dims[0] + x
-      if d.segment {
-        if mask?.masks[z]?[offset] == 1 { return GridPoint(x, y, z) }
-      } else {
-        if lastZ != z {
-          bytes = try await run(["op": "hu", "series": n, "index": z])
-          guard bytes.count == s.dims[0] * s.dims[1] * 4 else { throw ViewerError.invalid }
-          lastZ = z
-        }
-        let value = bytes.withUnsafeBytes {
-          Float(
-            bitPattern: UInt32(
-              littleEndian: $0.loadUnaligned(fromByteOffset: offset * 4, as: UInt32.self)))
-        }
-        if plane == .volume {
-          if value >= Float(d.threshold) && value <= Float(d.upper) { return GridPoint(x, y, z) }
-        } else if value > peak {
-          peak = value
-          best = GridPoint(x, y, z)
-        }
+      let data = try await fetch(instance)
+      try Task.checkCancellation()
+      guard data.count <= 128 << 20, data.count <= (512 << 20) - total else {
+        throw ViewerError.limit
       }
-      guard t + step > t else { break }
-      t += step
+      total += data.count
+      let body: [String: Any] = ["op": "add", "expected": [study, series, instance]]
+      let command = String(
+        decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+      _ = try await session.execute(command, bytes: data)
     }
-    return best
+    try Task.checkCancellation()
+    let result = try Study(session, data: await session.execute(#"{"op":"catalog"}"#))
+    guard result.catalog.skipped == 0 else {
+      throw ViewerError.invalid
+    }
+    return result
+  }
+}
+
+extension ImagingSession {
+  // Keep begin/add/commit in one actor turn. Other clients cannot interleave a second import.
+  fileprivate func appendHistory(_ files: [URL], expectedCount: Int) throws -> Data {
+    let rows = try JSONDecoder().decode(Catalog.self, from: execute(#"{"op":"catalog"}"#))
+    guard rows.series.count == expectedCount else { throw ViewerError.invalid }
+    _ = try execute(#"{"op":"history_begin"}"#)
+    do {
+      for url in files {
+        try Task.checkCancellation()
+        _ = try execute(#"{"op":"history_add"}"#, bytes: DICOMFiles.read(url))
+      }
+      try Task.checkCancellation()
+      return try execute(#"{"op":"history_commit"}"#)
+    } catch {
+      _ = try? execute(#"{"op":"history_cancel"}"#)
+      throw error
+    }
   }
 }

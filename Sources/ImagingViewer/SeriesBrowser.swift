@@ -7,52 +7,60 @@ struct Browser: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text(tr("Series", "시리즈")).font(.headline)
+        Label(tr("Series", "시리즈"), systemImage: "square.stack.3d.up").font(.headline)
         Spacer()
-        Text("\(study.catalog.series.count)").foregroundStyle(.secondary)
+        Text(study.catalog.series.count.formatted()).font(.caption.bold()).monospacedDigit()
+          .padding(.horizontal, 8).padding(.vertical, 3).background(.quaternary, in: Capsule())
       }.padding(14)
-      List(selection: Binding(
-        get: { Optional(m.seriesIndex) },
-        set: { selection in
-          guard let i = selection else { return }
-          m.select(i)
-          #if os(iOS)
-            if !study.catalog.series[i].video && m.mobileFiles.panel == .series {
-              m.setLayout(.single)
-              m.mobileFiles.panel = nil
-            }
-          #endif
-        })
-      ) {
-          ForEach(study.catalog.series.indices, id: \.self) { i in
-            let s = study.catalog.series[i]
-              VStack(alignment: .leading, spacing: 6) {
-                Thumbnail(study: study, s: s, n: i).frame(height: 83).frame(maxWidth: .infinity)
-                HStack {
-                  Text(s.modality).font(.headline)
-                  if m.dirty.contains(i) { Circle().fill(.orange).frame(width: 5, height: 5) }
-                  Spacer()
-                  Text("\(s.dims[2])").monospacedDigit()
-                  Image(systemName: "square.stack").font(.caption)
+      List {
+        ForEach(study.catalog.series.indices, id: \.self) { i in
+          let s = study.catalog.series[i]
+          Button {
+            if i != m.seriesIndex { m.select(i) }
+          } label: {
+            VStack(alignment: .leading, spacing: 6) {
+              Thumbnail(study: study, s: s, n: i).frame(height: 94).frame(maxWidth: .infinity)
+              HStack {
+                Text(s.modality).font(.headline)
+                if i == m.seriesIndex { Image(systemName: "checkmark").accessibilityHidden(true) }
+                if m.dirty.contains(i) {
+                  Image(systemName: "pencil.circle.fill").foregroundStyle(.orange)
+                    .accessibilityLabel(tr("Unsaved edits", "저장하지 않은 편집"))
                 }
-                Text(
-                  m.sample && !Locale.preferredLanguages[0].hasPrefix("ko")
-                    ? sampleName(i) : s.label
-                )
-                .font(.caption).lineLimit(1).foregroundStyle(.secondary)
-              }.padding(.vertical, 4).tag(i)
-          }
+                Spacer()
+                Text("\(s.dims[2])").monospacedDigit()
+                Image(systemName: "square.stack").font(.caption)
+              }
+              Text(m.seriesTitle(i))
+                .font(.callout).lineLimit(2).foregroundStyle(.secondary)
+            }.padding(.vertical, 6).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+            .accessibilityAddTraits(i == m.seriesIndex ? .isSelected : [])
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
       }.listStyle(.sidebar)
-      Divider()
-      Menu(tr("Sample studies", "샘플 검사")) {
-        Button(tr("Multimodality", "다중 영상")) { m.open() }
-        Button(tr("Follow-up CT", "추적 CT")) { m.open(history: true) }
-      }.padding(12)
+      if !m.boundToChart {
+        Divider()
+        Menu(tr("Sample studies", "샘플 검사")) {
+          Button(tr("Multimodality", "다중 영상")) { m.open() }
+          Button(tr("Follow-up CT", "추적 CT")) { m.open(history: true) }
+        }.padding(12)
+      }
     }.id(study.id)
   }
-  func sampleName(_ n: Int) -> String {
-    if study.catalog.series.count == 2 { return n == 0 ? "Chest · Current" : "Chest · Prior" }
-    return ["Chest · Volume", "PET · Aligned", "X-ray · AP", "MR angiography", "MR · Baseline"][n]
+}
+extension Studio {
+  func seriesTitle(_ index: Int) -> String {
+    guard let rows = study?.catalog.series, rows.indices.contains(index) else { return "" }
+    guard sample && Locale.preferredLanguages.first?.hasPrefix("ko") != true else {
+      return rows[index].label
+    }
+    let names =
+      rows.count == 2
+      ? ["Chest · Current", "Chest · Prior"]
+      : ["Chest · Volume", "PET · Aligned", "X-ray · AP", "MR angiography", "MR · Baseline"]
+    return names.indices.contains(index) ? names[index] : rows[index].label
   }
 }
 struct Thumbnail: View {
@@ -67,13 +75,14 @@ struct Thumbnail: View {
       } else {
         Image(systemName: s.video ? "video" : "square.stack").foregroundStyle(.secondary)
       }
-    }.clipShape(RoundedRectangle(cornerRadius: 4))
+    }.clipShape(RoundedRectangle(cornerRadius: 10))
       .task(id: study.id) {
-        guard !s.video else { return }
+        guard !Task.isCancelled, !s.video else { return }
         var d = Display()
         d.center = s.window[0]
         d.width = s.window[1]
         if let f = try? await study.render(n, plane: .axial, index: s.middle[2], display: d) {
+          guard !Task.isCancelled else { return }
           let scale = min(1, 280.0 / Double(max(f.image.width, f.image.height)))
           let w = max(1, Int(Double(f.image.width) * scale))
           let h = max(1, Int(Double(f.image.height) * scale))

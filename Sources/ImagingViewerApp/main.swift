@@ -1,0 +1,3 @@
+import ImagingViewer
+
+ImagingApp.main()

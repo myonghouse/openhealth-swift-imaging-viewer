@@ -4,6 +4,72 @@ import XCTest
 @testable import ImagingViewer
 
 @MainActor final class RenderingReviewTests: XCTestCase {
+  func testComparisonPaletteProtectsReferenceState() async throws {
+    let m = Studio()
+    m.study = try await Study.samples()
+    m.select(0)
+    XCTAssertFalse(m.toolUnavailable(.brush))
+    m.setLayout(.compare)
+    for tool in Tool.allCases where tool.editing {
+      XCTAssertTrue(m.toolUnavailable(tool))
+    }
+    XCTAssertFalse(m.toolUnavailable(.window))
+    XCTAssertFalse(m.toolUnavailable(.zoom))
+    m.setLayout(.surface)
+    XCTAssertTrue(Tool.allCases.allSatisfy { m.toolUnavailable($0) })
+  }
+
+  func testPaneControlsMoveOnlySelectedAxisAndProtectEditing() async throws {
+    let m = Studio()
+    m.study = try await Study.samples()
+    m.select(0)
+    m.setLayout(.grid)
+    var expected = m.xyz
+    for plane in [Plane.axial, .coronal, .sagittal] {
+      m.playing = true
+      m.movePane(plane, by: 1)
+      expected[plane.axes[2]] += 1
+      XCTAssertEqual(m.xyz, expected)
+      XCTAssertEqual(m.active, plane)
+      XCTAssertFalse(m.playing)
+    }
+    let yaw = m.display.yaw
+    m.movePane(.volume, by: -1)
+    XCTAssertEqual(m.display.yaw, yaw - 15)
+    XCTAssertEqual(m.xyz, expected)
+    m.choose(.brush)
+    m.movePane(.coronal, by: -1)
+    XCTAssertEqual(m.xyz, expected)
+    XCTAssertEqual(m.active, .axial)
+  }
+
+  func testDICOMWindowOrderAndPreviewIsolation() async {
+    var display = Display()
+    display.size = 896
+    display.applySourceWindow([-120, 900])
+    XCTAssertEqual(display.width, 900)
+    XCTAssertEqual(display.center, -120)
+    let original = display
+    for pair in [[0.0], [20, 0], [Double.nan, 40]] { display.applySourceWindow(pair) }
+    XCTAssertEqual(display, original)
+    XCTAssertEqual(display.interactiveProjection(true).size, 192)
+    XCTAssertEqual(display.interactiveProjection(false), original)
+  }
+
+  func testPlaneSelectionKeepsCrosshair() async throws {
+    let m = Studio()
+    m.study = try await Study.samples()
+    m.select(0)
+    let point = m.xyz
+    for plane in [Plane.sagittal, .axial, .coronal] {
+      m.showSlicePlane(plane)
+      XCTAssertEqual(m.currentPlane, plane)
+      XCTAssertEqual(m.xyz, point)
+    }
+    m.showSlicePlane(.volume)
+    XCTAssertEqual(m.currentPlane, .coronal)
+  }
+
   func testOrbitUpdatesOnlyProjection() async {
     let source = UUID()
     let d = Display()

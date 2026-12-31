@@ -15,6 +15,9 @@ targets:
       - path: Sources
       - path: ../Sources/ImagingViewer
         excludes: [App.swift, Files.swift]
+      - path: ../imaging/public/atlas
+        type: folder
+        buildPhase: resources
       - path: Assets.xcassets
     dependencies:
       - package: OpenHealthViewer

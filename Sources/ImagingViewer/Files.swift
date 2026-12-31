@@ -3,11 +3,55 @@ import UniformTypeIdentifiers
 import ViewerKit
 
 extension Studio {
-  private func destination(_ ext: String) -> URL? {
+  func importHistory() {
+    guard !loading, !sample, !boundToChart, let existing = study else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = true
+    panel.message = tr(
+      "Add earlier studies. Verify patient identity before comparing.",
+      "이전 검사를 추가합니다. 비교하기 전에 환자를 확인하세요.")
+    guard panel.runModal() == .OK else { return }
+    let urls = panel.urls
+    let ticket = UUID()
+    openingID = ticket
+    loading = true
+    playing = false
+    status = tr("Adding prior study…", "이전 검사 추가 중…")
+    opening = Task {
+      defer {
+        if openingID == ticket {
+          loading = false
+          status = ""
+          opening = nil
+        }
+      }
+      do {
+        let next = try await existing.addingHistory(urls)
+        guard study?.id == existing.id, openingID == ticket else { return }
+        study = next
+        showLeft = true
+        rendered.removeAll()
+        invalidateProbe()
+        refreshMask()
+      } catch {
+        if !Task.isCancelled {
+          message = tr(
+            "Check for duplicate, incomplete or oversized studies.", "중복, 누락 또는 크기 제한을 확인하세요.")
+        }
+      }
+    }
+  }
+  func destination(_ ext: String) -> URL? {
     let p = NSSavePanel()
     p.nameFieldStringValue = "OpenHealth-\(seriesIndex+1)." + ext
     p.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
     p.canCreateDirectories = true
+    if ["pgm", "txt", "raw"].contains(ext) {
+      p.message = tr(
+        "Source axial pixels without annotations. Check for identifying text before sharing.",
+        "주석 없는 축상 원본 픽셀입니다. 공유 전에 영상 속 개인정보를 확인하세요.")
+    }
     if ["dcm", "png"].contains(ext) {
       p.message = tr(
         "Rendered pixels only, without vector notes or calibration. Check for identifying text in the image before sharing.",
@@ -54,6 +98,7 @@ extension Studio {
       return
     }
     playing = false
+    let axial = xyz[2]
     let p = currentPlane
     let n = seriesIndex
     let i = p.projection ? 0 : xyz[p.axes[2]]
@@ -64,7 +109,9 @@ extension Studio {
     Task {
       do {
         let data: Data
-        if ext == "stl", let stl {
+        if let format = Study.PixelFormat(rawValue: ext) {
+          data = try await study.sourcePixels(n, slice: axial, format: format)
+        } else if ext == "stl", let stl {
           data = stl
         } else {
           let frame = try await study.render(n, plane: p, index: i, display: d, sliceMask: slice)

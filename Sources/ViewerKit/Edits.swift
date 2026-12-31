@@ -41,6 +41,8 @@ public struct BrushStroke: Codable, Equatable, Sendable {
   /// Radius in axial voxels. Erasing writes zero to the mask.
   public var radius: Double
   public var erase: Bool
+  // Flattened, nonoverlapping changed voxels. Radius is in mm for these strokes.
+  var volumeRuns: [Range<Int>]?
   public init(slice: Int, points: [EditPoint], radius: Double, erase: Bool = false) {
     self.slice = slice
     self.points = points
@@ -114,6 +116,7 @@ public enum Geometry {
     case replace(Annotation, Annotation, Int)
     case insert(Annotation, Int)
     case remove(Annotation, Int)
+    case volume(BrushStroke, Int)
     case paint(BrushStroke, [Int], work: Int)
   }
   private var past: [Entry] = []
@@ -151,6 +154,10 @@ public enum Geometry {
     guard encodedBytes <= Self.maxFile else { throw EditError.limitExceeded }
     var work = 0
     for stroke in document.strokes {
+      if let runs = stroke.volumeRuns {
+        work += try applyVolume(runs, erase: stroke.erase, remaining: Self.replayLimit - work)
+        continue
+      }
       let cells = try Self.raster(stroke, document.dimensions, work: &work, limit: Self.replayLimit)
       try apply(stroke, cells: cells)
     }
@@ -172,14 +179,17 @@ public enum Geometry {
   }
   /// Reject stale selections and keep a correction in a single undo step.
   public func update(
-    _ expected: Annotation, label: String, offset: EditPoint = EditPoint(x: 0, y: 0)
+    _ expected: Annotation, label: String, points: [EditPoint]? = nil,
+    offset: EditPoint = EditPoint(x: 0, y: 0)
   ) throws {
     guard let i = document.annotations.firstIndex(of: expected) else {
       throw EditError.invalidDocument
     }
     var next = expected
     next.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
-    next.points = expected.points.map { EditPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
+    next.points = (points ?? expected.points).map {
+      EditPoint(x: $0.x + offset.x, y: $0.y + offset.y)
+    }
     try Self.validate(next, document.dimensions)
     guard next.kind != .label || !next.label.isEmpty else { throw EditError.invalidDocument }
     guard next != expected else { return }
@@ -200,9 +210,58 @@ public enum Geometry {
     guard encodedBytes + bytes <= Self.maxFile else { throw EditError.limitExceeded }
     return bytes
   }
+  /// Validate all runs and the resulting memory footprint before committing any slice.
+  private func applyVolume(_ runs: [Range<Int>], erase: Bool, remaining: Int) throws -> Int {
+    let size = document.dimensions[0] * document.dimensions[1]
+    var end = 0
+    var work = 0
+    var newSlices = Set<Int>()
+    guard !runs.isEmpty, runs.count <= 100_000 else { throw EditError.limitExceeded }
+    for run in runs {
+      guard run.lowerBound >= end, run.upperBound <= size * document.dimensions[2],
+        run.lowerBound < run.upperBound,
+        run.lowerBound / size == (run.upperBound - 1) / size
+      else { throw EditError.invalidGeometry }
+      end = run.upperBound
+      work += run.count
+      guard work <= remaining else { throw EditError.limitExceeded }
+      let z = run.lowerBound / size
+      if masks[z] == nil && !erase { newSlices.insert(z) }
+      let plane = masks[z]
+      for i in run where (plane?[i % size] ?? 0) != (erase ? 1 : 0) {
+        throw EditError.invalidDocument
+      }
+    }
+    guard (masks.count + newSlices.count) * size <= Self.maxMask else {
+      throw EditError.limitExceeded
+    }
+    var z = -1
+    var cells = [Int]()
+    for run in runs {
+      let slice = run.lowerBound / size
+      if slice != z {
+        if z >= 0 { set(slice: z, cells: cells, value: erase ? 0 : 1) }
+        z = slice
+        cells.removeAll(keepingCapacity: true)
+      }
+      cells.append(contentsOf: (run.lowerBound - z * size)..<(run.upperBound - z * size))
+    }
+    set(slice: z, cells: cells, value: erase ? 0 : 1)
+    return work
+  }
   public func paint(_ stroke: BrushStroke) throws {
     try Self.validate(stroke, document.dimensions)
     guard document.strokes.count < 10000 else { throw EditError.limitExceeded }
+    if let runs = stroke.volumeRuns {
+      let cost = try costOfAppending(stroke, empty: document.strokes.isEmpty)
+      let work = try applyVolume(
+        runs, erase: stroke.erase, remaining: min(4 << 20, Self.replayLimit - replayWork))
+      document.version = 2
+      document.strokes.append(stroke)
+      replayWork += work
+      remember(.volume(stroke, work), cost)
+      return
+    }
     var work = 0
     let touched = try Self.raster(stroke, document.dimensions, work: &work, limit: 4 * 1024 * 1024)
     guard replayWork + work <= Self.replayLimit else { throw EditError.limitExceeded }
@@ -221,6 +280,13 @@ public enum Geometry {
     case .replace(let old, _, let i): document.annotations[i] = old
     case .insert(_, let i): document.annotations.remove(at: i)
     case .remove(let a, let i): document.annotations.insert(a, at: i)
+    case .volume(let s, let work):
+      do { _ = try applyVolume(s.volumeRuns ?? [], erase: !s.erase, remaining: work) } catch {
+        past.append(change)
+        return
+      }
+      document.strokes.removeLast()
+      replayWork -= work
     case .paint(let s, let cells, let work):
       set(slice: s.slice, cells: cells, value: s.erase ? 1 : 0)
       document.strokes.removeLast()
@@ -236,6 +302,13 @@ public enum Geometry {
     case .replace(_, let new, let i): document.annotations[i] = new
     case .insert(let a, let i): document.annotations.insert(a, at: i)
     case .remove(_, let i): document.annotations.remove(at: i)
+    case .volume(let s, let work):
+      do { _ = try applyVolume(s.volumeRuns ?? [], erase: s.erase, remaining: work) } catch {
+        future.append(change)
+        return
+      }
+      document.strokes.append(s)
+      replayWork += work
     case .paint(let s, let cells, let work):
       set(slice: s.slice, cells: cells, value: s.erase ? 0 : 1)
       document.strokes.append(s)
@@ -338,7 +411,9 @@ public enum Geometry {
     }
   }
   private static func validate(_ d: EditDocument) throws {
-    guard d.version == 1, !d.seriesUID.isEmpty, d.seriesUID.utf8.count <= 256,
+    guard d.version == 1 || d.version == 2,
+      d.version == 2 || !d.strokes.contains(where: { $0.volumeRuns != nil }), !d.seriesUID.isEmpty,
+      d.seriesUID.utf8.count <= 256,
       d.dimensions.count == 3, d.dimensions.allSatisfy({ (1...8192).contains($0) }),
       d.dimensions[0] <= 4096, d.dimensions[1] <= 4096,
       d.dimensions.reduce(1, *) <= 128 * 1024 * 1024,
